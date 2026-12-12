@@ -1,0 +1,411 @@
+import { BUILDS } from "./data/builds.js";
+import { STATS, WEAPONS, TIERS, DEFAULT_TIER, ATTUNE_KEYS, capOf, pathLabel, RELAY_SHARE } from "./data/stats.js";
+import { gradeSet, cellLabel, statLabel } from "./score.js";
+import { toPiece } from "./parse.js";
+
+const SLOT_ORDER = ["w1", "w2", "disc", "pendant", "helmet", "chest", "greaves", "bracers"];
+const SLOT_OF = { w1: "weapon", w2: "weapon", disc: "disc", pendant: "pendant", helmet: "helmet", chest: "chest", greaves: "greaves", bracers: "bracers" };
+const SLOT_LABEL = { disc: "Disc", pendant: "Pendant", helmet: "Helmet", chest: "Chestpiece", greaves: "Greaves", bracers: "Bracers" };
+const STORE = "wwm-gear-v1";
+const MARK = { good: "✓", ok: "~", low: "↓", wrong: "✗", wasted: "✗", unknown: "?" };
+const MARK_TITLE = {
+  good: "Right stat, good roll", ok: "Acceptable fallback stat", low: "Right stat, low roll",
+  wrong: "Wrong stat for this build", wasted: "Defensive line: no damage", unknown: "Value unknown",
+};
+const MAIN_KEYS = Object.keys(STATS).filter((k) => !ATTUNE_KEYS.includes(k));
+
+const $ = (s, el = document) => el.querySelector(s);
+const el = (tag, attrs = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") e.className = v;
+    else if (k === "text") e.textContent = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (v === true) e.setAttribute(k, "");
+    else if (v !== false && v != null) e.setAttribute(k, v);
+  }
+  for (const kid of kids.flat()) if (kid != null) e.append(kid.nodeType ? kid : document.createTextNode(kid));
+  return e;
+};
+
+// ---------- state ----------
+let state = load();
+function load() {
+  try {
+    const s = JSON.parse(localStorage.getItem(STORE));
+    if (s && BUILDS.some((b) => b.id === s.buildId)) return s;
+  } catch { /* fresh start */ }
+  return { buildId: "bamboocut-kite-max", tier: DEFAULT_TIER, slots: {} };
+}
+function save() {
+  localStorage.setItem(STORE, JSON.stringify(state));
+}
+const build = () => BUILDS.find((b) => b.id === state.buildId);
+const buildWeapons = () => build().pieces.filter((p) => !SLOT_OF[p.slot] && WEAPONS[p.slot]).map((p) => p.slot);
+
+function blankPiece(slotKey) {
+  const slot = SLOT_OF[slotKey];
+  const weapon = slot === "weapon" ? buildWeapons()[slotKey === "w1" ? 0 : 1] ?? "sword" : null;
+  return {
+    name: "", slot, weapon, tier: state.tier, rarity: "gold", relayed: false,
+    lines: Array.from({ length: 5 }, () => ({ key: "", value: null, turned: false })),
+    attune: null, manual: true,
+  };
+}
+
+// ---------- setup ----------
+function initSetup() {
+  const sel = $("#build");
+  const byPath = {};
+  for (const b of BUILDS) (byPath[b.path] ??= []).push(b);
+  for (const [path, list] of Object.entries(byPath)) {
+    const g = el("optgroup", { label: pathLabel(path) });
+    for (const b of list) g.append(el("option", { value: b.id, text: `${b.name} · ${b.variant} (${b.role})` }));
+    sel.append(g);
+  }
+  sel.value = state.buildId;
+  sel.addEventListener("change", () => { state.buildId = sel.value; save(); render(); });
+
+  const tier = $("#tier");
+  for (const t of TIERS) tier.append(el("option", { value: t, text: `Tier ${t}` }));
+  tier.value = state.tier;
+  tier.addEventListener("change", () => {
+    state.tier = Number(tier.value);
+    for (const p of Object.values(state.slots)) if (p?.manual) p.tier = state.tier;
+    save(); render();
+  });
+
+  $("#clearAll").addEventListener("click", () => {
+    if (!Object.values(state.slots).some(Boolean)) return;
+    if (!confirm("Remove all gear from this page?")) return;
+    state.slots = {}; save(); render();
+  });
+}
+
+/** "A, B, C, 4th Inner Way, D, or, E, *" -> "A, B, C + 4th: D or E" */
+function innerWays(text) {
+  return text
+    .replace(/, \*/g, "")
+    .replace(/, (?:4th Inner Way|3rd \+ 4th Inner Ways|Recommended), /g, " + ")
+    .replace(/, or, /g, " or ")
+    .replace(/, \+, /g, " + ");
+}
+
+function renderBuildInfo() {
+  const b = build();
+  const box = $("#buildInfo");
+  box.replaceChildren(
+    el("summary", { text: `What ${b.name} (${b.variant}) wants` }),
+    el("dl", {},
+      ...[
+        ["Weapons", b.weapons], ["Set", b.set], ["Bow", b.bow], ["Inner Ways", innerWays(b.innerWays)],
+        ["Line plan (40)", `${b.stats} + god rolls: ${b.godRolls}`],
+        ["6th line", `Weapons, Disc, Pendant: Physical Penetration. Armor: ${b.attune.join(" or ") || "no recommendation"}`],
+        b.priority && ["Attribute priority", b.priority],
+        b.avoidText && ["Avoid", b.avoidText],
+        b.armorRule && ["Armor rule", b.armorRule],
+      ].filter(Boolean).flatMap(([k, v]) => [el("dt", { text: k }), el("dd", { text: v })]),
+    ),
+  );
+}
+
+// ---------- screenshots ----------
+function initDrop() {
+  const drop = $("#drop");
+  const file = $("#file");
+  $("#pick").addEventListener("click", (e) => { e.stopPropagation(); file.click(); });
+  drop.addEventListener("click", () => file.click());
+  drop.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); file.click(); } });
+  file.addEventListener("change", () => { addFiles([...file.files]); file.value = ""; });
+  drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
+  drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+  drop.addEventListener("drop", (e) => {
+    e.preventDefault(); drop.classList.remove("over");
+    addFiles([...e.dataTransfer.files]);
+  });
+  window.addEventListener("paste", (e) => {
+    const files = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith("image/"));
+    if (files.length) { e.preventDefault(); addFiles(files); }
+  });
+}
+
+const ERRORS = {
+  bad_type: "Not a PNG, JPEG or WebP image.", too_big: "Image too big (max 4 MB). Crop it to the tooltip.",
+  rate_limited: "Too many screenshots for now. Wait a minute.", model_failed: "The reader is busy. Try again.",
+  unreadable: "Couldn't read a gear tooltip in that image.", empty: "Empty file.",
+};
+
+async function addFiles(files) {
+  const images = files.filter((f) => /^image\/(png|jpeg|webp)$/.test(f.type)).slice(0, 8);
+  if (!images.length) return;
+  const queue = $("#queue");
+  // read two at a time to stay friendly with the rate limit
+  const jobs = images.map((f) => {
+    const li = el("li", { text: `Reading ${f.name || "pasted image"}…` });
+    queue.append(li);
+    return { f, li };
+  });
+  const run = async ({ f, li }) => {
+    try {
+      const res = await fetch("/api/read", { method: "POST", headers: { "content-type": f.type }, body: f });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(ERRORS[body.error] ?? `Error ${res.status}`);
+      const { piece, problems } = toPiece(body.reading);
+      if (!piece.slot) throw new Error(problems[0] ?? "Not a gear tooltip.");
+      const where = place(piece);
+      li.textContent = `${piece.name || "Piece"} → ${where}${problems.length ? ` (check: ${problems.join(" ")})` : ""}`;
+      if (problems.length) li.classList.add("err");
+      save(); render();
+    } catch (err) {
+      li.textContent = `${f.name || "Image"}: ${err.message}`;
+      li.classList.add("err");
+    }
+  };
+  for (let i = 0; i < jobs.length; i += 2) await Promise.all(jobs.slice(i, i + 2).map(run));
+  setTimeout(() => { for (const li of [...queue.children]) if (!li.classList.contains("err")) li.remove(); }, 6000);
+}
+
+/** Put a read piece in its slot; returns the slot's label. */
+function place(piece) {
+  if (piece.slot === "weapon") {
+    const ws = buildWeapons();
+    let key = ws[0] === piece.weapon && !state.slots.w1 ? "w1"
+      : ws[1] === piece.weapon && !state.slots.w2 ? "w2"
+      : !state.slots.w1 ? "w1" : !state.slots.w2 ? "w2"
+      : ws[1] === piece.weapon ? "w2" : "w1";
+    state.slots[key] = piece;
+    return WEAPONS[piece.weapon]?.label ?? "Weapon";
+  }
+  state.slots[piece.slot] = piece;
+  return SLOT_LABEL[piece.slot];
+}
+
+// ---------- slot cards ----------
+function statOptions(selected) {
+  const s = el("select", { "aria-label": "Stat" }, el("option", { value: "", text: "— not out yet —" }));
+  for (const k of MAIN_KEYS) s.append(el("option", { value: k, text: STATS[k].label, selected: k === selected }));
+  return s;
+}
+
+function renderSlots(result) {
+  const host = $("#slots");
+  host.replaceChildren();
+  const ws = buildWeapons();
+  const gradedBySlot = new Map(result ? result.entries : []);
+  for (const key of SLOT_ORDER) {
+    const piece = state.slots[key];
+    const node = $("#slotTpl").content.firstElementChild.cloneNode(true);
+    const label = SLOT_OF[key] === "weapon"
+      ? `Weapon · ${WEAPONS[piece?.weapon ?? ws[key === "w1" ? 0 : 1]]?.label ?? "?"}`
+      : SLOT_LABEL[key];
+    $(".slot-name", node).textContent = label;
+    const body = $(".slot-body", node);
+    if (!piece) {
+      node.classList.add("empty");
+      body.append(
+        el("p", { class: "slot-empty", text: "No piece yet: add a screenshot, or" }),
+        el("div", { class: "slot-foot" }, el("button", {
+          type: "button", text: "Type its lines", onclick: () => { state.slots[key] = blankPiece(key); save(); render(); },
+        })),
+      );
+      host.append(node);
+      continue;
+    }
+    const g = gradedBySlot.get(key);
+    $(".item-name", node).textContent = [piece.name, `Tier ${piece.tier}`, piece.relayed ? "relayed" : ""].filter(Boolean).join(" · ");
+    if (g && g.fits) {
+      const pct = Math.round(g.score * 1000) / 10;
+      const sc = $(".slot-score", node);
+      sc.textContent = `${pct}%`;
+      sc.className = `slot-score ${pct >= 90 ? "v-good" : pct >= 75 ? "v-low" : "v-wrong"}`;
+    } else if (g) {
+      node.classList.add("nofit");
+      $(".slot-score", node).textContent = "—";
+    }
+
+    if (piece.slot === "weapon") {
+      const wsel = el("select", { "aria-label": "Weapon type" });
+      for (const [k, w] of Object.entries(WEAPONS)) wsel.append(el("option", { value: k, text: w.label, selected: k === piece.weapon }));
+      wsel.addEventListener("change", () => { piece.weapon = wsel.value; save(); render(); });
+      body.append(wsel);
+    }
+    if (g && !g.fits) body.append(el("p", { class: "note bad", text: g.reason }));
+
+    piece.lines.forEach((line, i) => {
+      const gl = g?.lines?.find((x) => x.origIndex === i);
+      const sel = statOptions(line.key);
+      sel.addEventListener("change", () => { line.key = sel.value; save(); render(); });
+      const val = el("input", { type: "number", step: "0.1", min: "0", value: line.value ?? "", "aria-label": "Value" });
+      val.addEventListener("change", () => { line.value = val.value === "" ? null : Number(val.value); save(); render(); });
+      const cap = line.key ? capOf(line.key, piece.tier) : null;
+      const title = [line.turned ? "[Turn] retuned line" : "", i === 0 ? "Line 1 (initial, can't be retuned)" : "",
+        cap ? `Max at Tier ${piece.tier}: ${cap}${STATS[line.key]?.pct ? "%" : ""}` : "",
+        gl && line.key ? `${MARK_TITLE[gl.verdict]}${gl.share != null ? ` (${Math.round(gl.share * 100)}% of max)` : ""}` : ""]
+        .filter(Boolean).join(" · ");
+      const mark = el("span", {
+        class: `mark-v v-${gl?.verdict ?? "unknown"}`, title, text: line.key ? MARK[gl?.verdict ?? "unknown"] : "",
+      });
+      const row = el("div", { class: "row", title }, sel, val, mark);
+      body.append(row);
+    });
+
+    // flags
+    const relayed = el("input", { type: "checkbox", checked: piece.relayed });
+    relayed.addEventListener("change", () => { piece.relayed = relayed.checked; save(); render(); });
+    const turnSel = el("select", { "aria-label": "Retuned line" }, el("option", { value: "-1", text: "none" }));
+    piece.lines.forEach((l, i) => { if (i > 0) turnSel.append(el("option", { value: i, text: `line ${i + 1}`, selected: l.turned })); });
+    turnSel.addEventListener("change", () => {
+      piece.lines.forEach((l, i) => { l.turned = i === Number(turnSel.value); });
+      save(); render();
+    });
+    const tierSel = el("select", { "aria-label": "Tier" });
+    for (const t of TIERS) tierSel.append(el("option", { value: t, text: `T${t}`, selected: t === piece.tier }));
+    tierSel.addEventListener("change", () => { piece.tier = Number(tierSel.value); save(); render(); });
+    body.append(el("div", { class: "flags" },
+      el("label", {}, relayed, "Relayed"),
+      el("label", {}, "[Turn]:", turnSel),
+      el("label", {}, "Tier", tierSel)));
+
+    // attunement
+    body.append(attuneRow(piece, g));
+
+    if (g?.fits) {
+      if (g.openCells.length) {
+        body.append(el("p", { class: "wanted", text: `Wanted here: ${g.openCells.map((c) => cellLabel(c.cell, piece)).join("; ")}` }));
+      }
+      if (g.actions.length) {
+        body.append(el("ul", { class: "slot-actions" }, g.actions.map((a) => el("li", { text: a.text }))));
+      }
+    }
+    body.append(el("div", { class: "slot-foot" }, el("button", {
+      type: "button", class: "ghost", text: "Remove", onclick: () => { delete state.slots[key]; save(); render(); },
+    })));
+    host.append(node);
+  }
+}
+
+function attuneRow(piece, g) {
+  const b = build();
+  const armor = !["weapon", "disc", "pendant"].includes(piece.slot);
+  const options = armor ? [...new Set([...(b.attune ?? []), ...(piece.attune?.name && !piece.attune.key ? [piece.attune.name] : [])])] : [];
+  const sel = el("select", { "aria-label": "6th line" }, el("option", { value: "", text: "6th line: none" }));
+  if (!armor) for (const k of ATTUNE_KEYS) sel.append(el("option", { value: `k:${k}`, text: STATS[k].label, selected: piece.attune?.key === k }));
+  for (const n of options) sel.append(el("option", { value: `n:${n}`, text: n, selected: piece.attune?.name === n && !piece.attune?.key }));
+  if (armor) sel.append(el("option", { value: "n:other", text: "Another skill boost", selected: piece.attune?.name === "other" }));
+  sel.addEventListener("change", () => {
+    const v = sel.value;
+    if (!v) piece.attune = null;
+    else if (v.startsWith("k:")) piece.attune = { key: v.slice(2), name: STATS[v.slice(2)].label, value: piece.attune?.value ?? null };
+    else piece.attune = { key: null, name: v.slice(2), value: piece.attune?.value ?? null };
+    save(); render();
+  });
+  const val = el("input", { type: "number", step: "0.1", min: "0", value: piece.attune?.value ?? "", "aria-label": "6th line value" });
+  val.addEventListener("change", () => { if (piece.attune) { piece.attune.value = val.value === "" ? null : Number(val.value); save(); render(); } });
+  const v = g?.attune?.verdict;
+  const mark = el("span", {
+    class: `mark-v ${v === "good" ? "v-good" : v === "ok" ? "v-low" : v ? "v-wrong" : "v-unknown"}`,
+    title: g?.attune?.text ?? "", text: v === "good" ? "✓" : v === "ok" ? "~" : v === "wrong" || v === "missing" ? "✗" : "",
+  });
+  const wrap = el("div", { class: "att" }, el("div", { class: "row" }, sel, val, mark));
+  if (g?.attune?.text && v !== "good") wrap.append(el("p", { class: "note", text: g.attune.text }));
+  return wrap;
+}
+
+// ---------- results ----------
+function ringSvg(share) {
+  const r = 52, c = 2 * Math.PI * r;
+  const mk = (frac) => {
+    const a = frac * 2 * Math.PI;
+    return [60 + Math.cos(a) * 44, 60 + Math.sin(a) * 44, 60 + Math.cos(a) * 60, 60 + Math.sin(a) * 60];
+  };
+  const [x1, y1, x2, y2] = mk(RELAY_SHARE);
+  const color = share >= RELAY_SHARE - 0.005 ? "var(--accent)" : share >= 0.8 ? "var(--good)" : share >= 0.6 ? "var(--low)" : "var(--bad)";
+  return `<svg viewBox="0 0 120 120" aria-hidden="true">
+    <circle cx="60" cy="60" r="${r}" fill="none" stroke="var(--panel-2)" stroke-width="12"/>
+    <circle cx="60" cy="60" r="${r}" fill="none" stroke="${color}" stroke-width="12" stroke-linecap="round"
+      stroke-dasharray="${(share * c).toFixed(1)} ${c.toFixed(1)}"/>
+    <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="var(--accent)" stroke-width="3"/>
+  </svg>`;
+}
+
+function slotName(piece) {
+  return piece.slot === "weapon" ? WEAPONS[piece.weapon]?.label ?? "Weapon" : SLOT_LABEL[piece.slot];
+}
+
+function renderResult(result) {
+  const show = result && result.pieces.length;
+  $("#result").hidden = !show;
+  $("#analysis").hidden = !show;
+  if (!show) return;
+  const pct = Math.round(result.overall * 1000) / 10;
+  const n = result.pieces.length;
+  $("#ring").innerHTML = `${ringSvg(result.overall)}<div class="num"><b>${pct}%</b><span>graduation</span></div>`;
+  const fit = result.pieces.filter((p) => p.fits).length;
+  $("#scoreText").replaceChildren(
+    el("h3", { text: result.complete ? "Your full set" : `${n} of 8 pieces graded` }),
+    el("p", { text: result.complete
+      ? `Gold mark = a perfect relayed set (${RELAY_SHARE * 100}%). Above it means max-roll gear.`
+      : `Missing pieces count as 0. The ${n} piece${n > 1 ? "s" : ""} you added average ${Math.round(result.partial * 1000) / 10}%.` }),
+    ...(fit < n ? [el("p", { text: `${n - fit} piece(s) don't belong to ${build().name}.` })] : []),
+  );
+
+  // upgrades
+  const ups = $("#upgrades");
+  ups.replaceChildren();
+  const missing = SLOT_ORDER.filter((k) => !state.slots[k]).map((k) => SLOT_OF[k] === "weapon" ? "a weapon" : SLOT_LABEL[k]);
+  for (const a of result.actions.slice(0, 6)) {
+    ups.append(el("li", {},
+      el("span", { class: "where", text: `${slotName(a.piece)}: ` }), a.text, " ",
+      el("span", { class: "gain", text: `up to +${(a.setGain * 100).toFixed(1)}%` })));
+  }
+  if (missing.length) ups.append(el("li", { text: `Add ${missing.join(", ")} to get a complete grade.` }));
+  if (!ups.children.length) ups.append(el("li", { text: "Nothing to fix: every line fits your build." }));
+
+  // budget
+  $("#budgetNote").textContent = result.complete
+    ? "Lines of each stat across your 8 pieces, against the build's 40-line plan. Avg roll = how close those lines are to max."
+    : `Targets are scaled to the ${n} pieces you added (×${n}/8). Add all 8 for exact numbers.`;
+  const tb = $("#budget tbody");
+  tb.replaceChildren();
+  const order = { missing: 0, over: 1, ok: 2 };
+  for (const r of [...result.budget].sort((a, b) => order[a.status] - order[b.status] || Math.abs(b.diff) - Math.abs(a.diff))) {
+    const status = r.status === "missing" ? `missing ${Math.abs(r.diff).toFixed(1)}` : r.status === "over" ? `over by ${r.diff.toFixed(1)}` : "on target";
+    tb.append(el("tr", {},
+      el("td", { text: r.label }),
+      el("td", { text: result.complete ? `${r.want}` : `${r.target.toFixed(1)} (${r.want} in 8)` }),
+      el("td", { text: `${+r.got.toFixed(1)}` }),
+      el("td", { text: r.avgRoll == null ? "—" : `${Math.round(r.avgRoll * 100)}%` }),
+      el("td", {}, el("span", { class: `pill ${r.status}`, text: status }))));
+  }
+  const w = $("#wasted");
+  w.replaceChildren();
+  if (result.wasted.length) {
+    const groups = {};
+    for (const x of result.wasted) {
+      const k = `${x.label}|${x.reason}`;
+      (groups[k] ??= { ...x, where: [] }).where.push(slotName(x.slot));
+    }
+    w.append(el("h3", { text: "Wasted lines" }), el("ul", {}, Object.values(groups).map((x) =>
+      el("li", { text: `${x.label} ×${x.where.length} (${x.where.join(", ")}): ${x.reason}` }))));
+  }
+}
+
+function render() {
+  renderBuildInfo();
+  const keys = SLOT_ORDER.filter((k) => state.slots[k]);
+  const pieces = keys.map((k) => ({
+    ...state.slots[k],
+    lines: state.slots[k].lines.map((l, i) => ({ ...l, origIndex: i })).filter((l) => l.key),
+  }));
+  let result = null;
+  if (pieces.length) {
+    result = gradeSet(pieces, build());
+    result.entries = keys.map((k, i) => [k, result.pieces[i]]);
+  }
+  renderSlots(result);
+  renderResult(result);
+}
+
+initSetup();
+initDrop();
+render();

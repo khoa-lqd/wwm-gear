@@ -1,0 +1,6 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "wwm-gear", "runtimeExecutable": "npx", "runtimeArgs": ["wrangler", "dev", "--env", "local", "--port", "8787"], "port": 8787 }
+  ]
+}

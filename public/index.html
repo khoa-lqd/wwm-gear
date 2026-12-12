@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WWM Gear Check · Where Winds Meet gear rating</title>
+  <meta name="description" content="Screenshot your Where Winds Meet gear and see how close it is to best in slot for your build: wrong lines, low rolls, missing and overused stats.">
+  <link rel="stylesheet" href="/css/style.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><text y='26' font-size='26'>⚔</text></svg>">
+</head>
+<body>
+  <header class="top">
+    <div class="wrap top-in">
+      <div class="brand"><span class="mark">⚔</span> WWM Gear Check</div>
+      <p class="tag">How close is your gear to best in slot?</p>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="panel setup">
+      <div class="field">
+        <label for="build">Your build</label>
+        <select id="build"></select>
+      </div>
+      <div class="field">
+        <label for="tier">Gear tier <span class="hint">(read from the screenshot when shown)</span></label>
+        <select id="tier"></select>
+      </div>
+      <div class="field actions-inline">
+        <button id="clearAll" class="ghost" type="button">Clear all gear</button>
+      </div>
+      <details class="build-info" id="buildInfo"></details>
+    </section>
+
+    <section class="panel drop" id="drop" tabindex="0" aria-label="Add gear screenshots">
+      <input id="file" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
+      <div class="drop-in">
+        <div class="drop-icon">📷</div>
+        <p class="drop-title">Paste (Ctrl+V), drop or <button type="button" class="linkish" id="pick">choose</button> gear screenshots</p>
+        <p class="hint">One tooltip per screenshot, any order, up to 8. Hover the item in game and capture the whole tooltip.</p>
+        <p class="hint">Screenshots are read by an AI model on Cloudflare and then discarded. Nothing is stored.</p>
+      </div>
+      <ul class="queue" id="queue"></ul>
+    </section>
+
+    <section class="panel result" id="result" hidden>
+      <div class="score-row">
+        <div class="ring" id="ring"></div>
+        <div class="score-text" id="scoreText"></div>
+      </div>
+      <details class="how">
+        <summary>How is this calculated?</summary>
+        <p>Every build wants specific stats on each of its 8 pieces: 5 lines per piece, 40 in all.
+          Each of your lines scores its roll as a share of that stat's maximum at your gear tier, but only if it is a stat
+          your build wants on that piece (a fallback stat counts 85%). A piece's score is the average of its 5 lines;
+          your graduation % is the average of all 8 pieces, so a missing piece counts as 0.</p>
+        <p>Relayed gear caps every line at 94% of the max, so a perfect relayed set is 94%: the gold mark on the ring.
+          The 6th (attunement) line is checked separately and does not change the %.</p>
+        <p>This is a line score, not a damage simulation. Two builds can value the same line differently in DPS terms.</p>
+      </details>
+    </section>
+
+    <section class="grid2" id="analysis" hidden>
+      <div class="panel">
+        <h2>Upgrade first</h2>
+        <ol class="upgrades" id="upgrades"></ol>
+      </div>
+      <div class="panel">
+        <h2>Stats across all your gear</h2>
+        <p class="hint" id="budgetNote"></p>
+        <table class="budget" id="budget">
+          <thead><tr><th>Stat</th><th>Build wants</th><th>You have</th><th>Avg roll</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <div id="wasted"></div>
+      </div>
+    </section>
+    <h2 class="cards-title">Your gear</h2>
+    <section class="slots" id="slots"></section>
+  </main>
+
+  <footer class="wrap foot">
+    <p>Unofficial fan tool, not affiliated with NetEase or Everstone Studio. Build targets follow community guides for patch 2.4
+      (Where Gears Meet build guides, 17173, Gamersky, 16yanyun, OSLink, EOG); max rolls from datamined tier tables.
+      Numbers change with balance patches.</p>
+  </footer>
+
+  <template id="slotTpl">
+    <article class="slot">
+      <header class="slot-head">
+        <div>
+          <div class="slot-name"></div>
+          <div class="item-name"></div>
+        </div>
+        <div class="slot-score"></div>
+      </header>
+      <div class="slot-body"></div>
+    </article>
+  </template>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

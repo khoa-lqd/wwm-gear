@@ -1,0 +1,27 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "wwm-gear",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "public",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*"]
+  },
+  "ai": { "binding": "AI" },
+  "vars": {
+    // Any Workers AI model with vision and JSON-schema output.
+    "MODEL": "@cf/google/gemma-4-26b-a4b-it"
+  },
+  // 20 screenshot reads per minute per visitor IP.
+  "ratelimits": [
+    { "name": "READ_LIMIT", "namespace_id": "1001", "simple": { "limit": 20, "period": 60 } }
+  ],
+  "observability": { "enabled": true },
+  "env": {
+    // `npm run dev:local`: no Cloudflare login needed; /api/read answers with a sample tooltip reading.
+    "local": {
+      "vars": { "MODEL": "@cf/google/gemma-4-26b-a4b-it", "FAKE_AI": "1" }
+    }
+  }
+}
