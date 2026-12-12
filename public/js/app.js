@@ -14,6 +14,9 @@ const MARK_TITLE = {
 };
 const MAIN_KEYS = Object.keys(STATS).filter((k) => !ATTUNE_KEYS.includes(k));
 
+// Tiers above 100 are not in the global client yet; a piece read at a higher tier still keeps it.
+const MAX_SHOWN_TIER = 100;
+const SHOWN_TIERS = TIERS.filter((t) => t <= MAX_SHOWN_TIER);
 const $ = (s, el = document) => el.querySelector(s);
 const el = (tag, attrs = {}, ...kids) => {
   const e = document.createElement(tag);
@@ -67,7 +70,8 @@ function initSetup() {
   sel.addEventListener("change", () => { state.buildId = sel.value; save(); render(); });
 
   const tier = $("#tier");
-  for (const t of TIERS) tier.append(el("option", { value: t, text: `Tier ${t}` }));
+  if (state.tier > MAX_SHOWN_TIER) state.tier = DEFAULT_TIER;
+  for (const t of SHOWN_TIERS) tier.append(el("option", { value: t, text: `Tier ${t}` }));
   tier.value = state.tier;
   tier.addEventListener("change", () => {
     state.tier = Number(tier.value);
@@ -267,6 +271,10 @@ function renderSlots(result) {
       node.classList.add("nofit");
       $(".slot-score", node).textContent = "—";
     }
+    if (piece.relayed) {
+      node.classList.add("relayed");
+      $(".slot-score", node).append(el("span", { class: "relay-up", title: "Relayed", "aria-label": "Relayed", text: "↑" }));
+    }
 
     if (piece.slot === "weapon") {
       const wsel = el("select", { "aria-label": "Weapon type" });
@@ -304,10 +312,11 @@ function renderSlots(result) {
       save(); render();
     });
     const tierSel = el("select", { "aria-label": "Tier" });
-    for (const t of TIERS) tierSel.append(el("option", { value: t, text: `T${t}`, selected: t === piece.tier }));
+    const tiers = SHOWN_TIERS.includes(piece.tier) ? SHOWN_TIERS : [...SHOWN_TIERS, piece.tier];
+    for (const t of tiers) tierSel.append(el("option", { value: t, text: `T${t}`, selected: t === piece.tier }));
     tierSel.addEventListener("change", () => { piece.tier = Number(tierSel.value); save(); render(); });
+    body.prepend(el("label", { class: "relay-toggle" }, relayed, "Relayed (lines capped at 94%, can't be retuned)"));
     body.append(el("div", { class: "flags" },
-      el("label", {}, relayed, "Relayed"),
       el("label", {}, "[Turn]:", turnSel),
       el("label", {}, "Tier", tierSel)));
 
