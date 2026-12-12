@@ -4,10 +4,9 @@
 //   slot: weapon | disc | pendant | helmet | chest | greaves | bracers; weapon: a WEAPONS key when slot = weapon.
 // A build comes from data/builds.js.
 
-import { STATS, capOf, RELAY_SHARE, WEAPONS, norm } from "./data/stats.js";
+import { STATS, capOf, typicalRoll, RELAY_SHARE, WEAPONS, norm } from "./data/stats.js";
 
 export const ALT_WEIGHT = 0.85; // a fallback line ("or …" in the guide) is worth 85% of a preferred one
-export const LOW_ROLL = 0.8; // a fitting line below 80% of its max is a low roll
 const DEFENSIVE = new Set(["body", "defense", "maxHp", "physDef"]);
 
 /** Share of the tier's maximum this line rolled (0..1), or null when the max is unknown. */
@@ -140,7 +139,7 @@ export function gradePiece(piece, build, template = null) {
     let verdict;
     if (weight === 0) verdict = DEFENSIVE.has(l.key) ? "wasted" : "wrong";
     else if (l.share == null) verdict = "unknown";
-    else if (l.share < LOW_ROLL) verdict = "low";
+    else if (l.value < typicalRoll(l.key, piece.tier)) verdict = "low"; // below the typical roll (75% of max)
     else verdict = weight === 1 ? "good" : "ok";
     return { ...l, cell, weight, verdict, value01: weight * (l.share ?? 0) };
   });
@@ -172,28 +171,30 @@ function pieceActions(piece, lines, openCells) {
     if (retunable.length) {
       const l = retunable[0];
       actions.push({
-        kind: "retune", gain: gain(l),
+        kind: "retune", gain: gain(l), line: l, into: want,
         text: `Retune line ${l.index + 1} (${statLabel(l.key)}) into ${want ?? "a stat your build uses"}.`,
       });
     }
     const stuck = wrong.length - (retunable.length ? 1 : 0);
     if (stuck > 0) {
-      const why = piece.relayed ? "relayed gear can't be retuned"
-        : turned ? "its one retune is already used on another line"
-        : wrong.some((l) => l.index === 0) ? "line 1 can't be retuned" : "a piece gets only one retune";
+      const [why, short] = piece.relayed ? ["relayed gear can't be retuned", "relayed, can't retune"]
+        : turned ? ["its one retune is already used on another line", "retune already used"]
+        : wrong.some((l) => l.index === 0) ? ["line 1 can't be retuned", "line 1 can't be retuned"]
+        : ["a piece gets only one retune", "only one retune per piece"];
       actions.push({
-        kind: "replace", gain: wrong.reduce((s, l) => s + gain(l), 0),
+        kind: "replace", gain: wrong.reduce((s, l) => s + gain(l), 0), stuck, short,
+        lines: retunable.length ? wrong.filter((l) => l !== retunable[0]) : wrong,
         text: `${stuck} wrong line${stuck > 1 ? "s" : ""} stay${stuck > 1 ? "" : "s"} (${why}): replace this piece when a better base drops.`,
       });
     }
   }
   if (piece.lines.length < 5) {
-    actions.push({ kind: "tune", gain: (5 - piece.lines.length) / 5, text: `Tune it: ${5 - piece.lines.length} line(s) not out yet.` });
+    actions.push({ kind: "tune", gain: (5 - piece.lines.length) / 5, count: 5 - piece.lines.length, text: `Tune it: ${5 - piece.lines.length} line(s) not out yet.` });
   }
   const low = lines.filter((l) => l.verdict === "low");
   if (low.length) {
     actions.push({
-      kind: piece.relayed ? "modulate" : "lowroll",
+      kind: piece.relayed ? "modulate" : "lowroll", lines: low,
       gain: low.reduce((s, l) => s + (1 - (l.share ?? 0)) * l.weight / 5, 0),
       text: piece.relayed
         ? `Modulate the low roll${low.length > 1 ? "s" : ""}: ${low.map((l) => statLabel(l.key)).join(", ")}.`
@@ -201,6 +202,48 @@ function pieceActions(piece, lines, openCells) {
     });
   }
   return actions.sort((a, b) => b.gain - a.gain);
+}
+
+// ---------- what to do with each piece ----------
+
+export const VERDICTS = {
+  keep: "Keep",
+  tune: "Tune",
+  temporary: "Temporary",
+  replace: "Replace",
+};
+
+const pct = (share) => `${Math.round((share ?? 0) * 100)}%`;
+
+/**
+ * One verdict per graded piece: { tag, gain (set % it can add, 0..1), notes[] }.
+ *   keep: every line fits; tune: something can be fixed on this piece (retune, tune, modulate);
+ *   temporary: one wrong line that can't be retuned, wear it until a better piece drops;
+ *   replace: two or more wrong lines that can't be retuned, or the piece isn't part of the build.
+ */
+export function pieceVerdict(g) {
+  if (!g.fits) return { tag: "replace", gain: 0, notes: [g.reason] };
+  const by = Object.fromEntries(g.actions.map((a) => [a.kind, a]));
+  const notes = [];
+  if (by.retune) notes.push(`Retune ${statLabel(by.retune.line.key)} (line ${by.retune.line.index + 1}) into ${by.retune.into ?? "a stat your build uses"}.`);
+  if (by.tune) notes.push(`Tune ${by.tune.count} more line${by.tune.count > 1 ? "s" : ""}.`);
+  if (by.modulate) notes.push(`Modulate ${by.modulate.lines.map((l) => `${statLabel(l.key)} (${pct(l.share)})`).join(", ")}.`);
+  if (by.replace) notes.push(`Wrong line${by.replace.stuck > 1 ? "s" : ""}: ${by.replace.lines.map((l) => statLabel(l.key)).join(", ")} (${by.replace.short}).`);
+  if (by.lowroll) notes.push(`Low roll: ${by.lowroll.lines.map((l) => `${statLabel(l.key)} ${pct(l.share)}`).join(", ")}.`);
+
+  const fixable = ["retune", "tune", "modulate"].filter((k) => by[k]);
+  let tag;
+  if (by.replace?.stuck >= 2) tag = "replace";
+  else if (fixable.length) tag = "tune";
+  else if (by.replace) tag = "temporary";
+  else tag = "keep";
+  if (tag === "keep" && !notes.length) notes.push("Every line fits your build.");
+
+  // set % this piece can still add: the fixes on it, or a perfect copy for a piece to swap out
+  const gain = tag === "tune" ? fixable.reduce((s, k) => s + by[k].gain, 0)
+    : tag === "keep" ? 0
+    : 1 - g.score;
+  return { tag, gain: Math.min(gain, 1 - g.score) / 8, notes };
 }
 
 // ---------- whole set ----------
@@ -289,5 +332,13 @@ export function gradeSet(pieces, build) {
   return {
     overall, partial, relayedBis: RELAY_SHARE, complete: pieces.length >= 8,
     pieces: graded, budget, wasted, actions,
+    verdicts: verdictOrder(graded),
   };
+}
+
+/** Every piece's verdict: Keep first (best piece first), then the rest by how much the set gains. */
+function verdictOrder(graded) {
+  const rows = graded.map((g) => ({ piece: g.piece, score: g.score, ...pieceVerdict(g) }));
+  return rows.sort((a, b) =>
+    (b.tag === "keep") - (a.tag === "keep") || b.gain - a.gain || b.score - a.score);
 }

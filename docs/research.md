@@ -77,7 +77,7 @@ Where Gears Meet because it states one line plan per build.
    Piece % = sum ÷ 5, so a missing line counts as 0.
 2. **Graduation %**: the average of all 8 pieces (missing pieces count 0). A perfect relayed set is 94% (gold mark).
 3. **What to fix**: a wrong line is *retune* if the piece can still retune it (not relayed, not line 1, and no other
-   [Turn] line), otherwise *replace*. A low roll (under 80% of max) is *modulate* on relayed gear, otherwise *relay a better copy*.
+   [Turn] line), otherwise *replace*. A low roll (under 75% of max, the typical roll: rolls range from 50% to 100% of max) is *modulate* on relayed gear, otherwise *relay a better copy*.
    Each action shows how much the graduation % would rise at most.
 4. **Missing / overused**: the lines of each stat across all pieces, against the build's 40-line plan. Lines the build
    avoids, and defensive lines, are listed as wasted.

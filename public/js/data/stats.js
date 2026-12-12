@@ -96,6 +96,18 @@ export function capOf(key, tier) {
   return row[COLS.indexOf(col)];
 }
 
+// Lowest roll as a share of the max: every retune pool in greydust/where-builds-meet (data/retuning.json,
+// Tiers 91-105, checked 2026-12-13) rolls from exactly 50% to 100% of the max. Precision and the special lines
+// (Art of <weapon>, All Martial Arts, Vs. Boss, Mystic) are not in those pools and are assumed to follow the same rule.
+export const MIN_SHARE = 0.5;
+
+/** Typical roll of a stat at a tier: the middle of its range (75% of max), one decimal. Null when the max is unknown. */
+export function typicalRoll(key, tier) {
+  const cap = capOf(key, tier);
+  if (!cap) return null;
+  return Math.round(cap * (1 + MIN_SHARE) / 2 * 10 + 1e-9) / 10; // 1e-9: 67.95 rounds up, not down
+}
+
 export function pathLabel(p) {
   return PATH_LABEL[p];
 }

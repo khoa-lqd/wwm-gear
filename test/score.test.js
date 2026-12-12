@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { BUILDS } from "../public/js/data/builds.js";
-import { capOf } from "../public/js/data/stats.js";
-import { gradePiece, gradeSet, rollShare } from "../public/js/score.js";
+import { capOf, typicalRoll } from "../public/js/data/stats.js";
+import { gradePiece, gradeSet, rollShare, pieceVerdict } from "../public/js/score.js";
 import { toPiece, resolveStat } from "../public/js/parse.js";
 
 const build = (id) => BUILDS.find((b) => b.id === id);
@@ -155,4 +155,53 @@ test("a model reading becomes a piece", () => {
   assert.equal(piece.lines[1].key, "art_moBlade");
   assert.equal(piece.lines[1].value, 6);
   assert.equal(piece.attune.key, "physPen");
+});
+
+test("each piece gets a Keep, Tune, Temporary or Replace verdict", () => {
+  const b = build("bellstrike-splendor-max");
+  const line = (key, value, turned = false) => ({ key, value, turned });
+  const verdict = (piece) => pieceVerdict({ piece, ...gradePiece(piece, b) });
+  const chest = { slot: "chest", tier: 100, lines: [
+    line("affinity", 5), line("affinity", 5.1), line("power", 57.1), line("maxPhys", 85.3), line("momentum", 54)] };
+  assert.equal(verdict(chest).tag, "keep");
+  assert.equal(verdict(chest).gain, 0);
+
+  // a wrong line that can still be retuned
+  const helmTune = { slot: "helmet", tier: 100, lines: [
+    line("affinity", 5), line("crit", 10), line("maxPhys", 85), line("power", 57), line("momentum", 57)] };
+  assert.equal(verdict(helmTune).tag, "tune");
+
+  // one wrong line, retune already spent elsewhere
+  const helmTemp = { ...helmTune, lines: helmTune.lines.map((l, i) => (i === 3 ? { ...l, turned: true } : l)) };
+  const t = verdict(helmTemp);
+  assert.equal(t.tag, "temporary");
+  assert.match(t.notes.join(" "), /Critical Rate.*retune already used/);
+
+  // two wrong lines that can't be retuned
+  const greaves = { slot: "greaves", tier: 100, lines: [
+    line("power", 46.2), line("momentum", 55.9), line("power", 57.4, true), line("affinity", 4.9), line("max_bellstrike", 47.4)] };
+  assert.equal(verdict(greaves).tag, "replace");
+
+  // a weapon the build doesn't use
+  assert.equal(verdict({ slot: "weapon", weapon: "fan", tier: 100, lines: [line("maxPhys", 90)] }).tag, "replace");
+});
+
+test("verdicts list Keep pieces first, then the biggest gain", () => {
+  const b = build("bellstrike-splendor-max");
+  const keep = { slot: "chest", tier: 100, lines: [
+    { key: "affinity", value: 5 }, { key: "affinity", value: 5.1 }, { key: "power", value: 57.1 },
+    { key: "maxPhys", value: 85.3 }, { key: "momentum", value: 54 }] };
+  const small = { slot: "helmet", tier: 100, lines: keep.lines.slice(0, 4) };
+  const big = { slot: "greaves", tier: 100, lines: [{ key: "power", value: 57 }] };
+  const r = gradeSet([big, small, keep], b);
+  assert.deepEqual(r.verdicts.map((v) => v.piece.slot), ["chest", "greaves", "helmet"]);
+  assert.ok(r.verdicts[1].gain > r.verdicts[2].gain);
+});
+
+test("typical roll is the middle of the 50-100% range", () => {
+  assert.equal(typicalRoll("maxPhys", 100), 68); // 45.3 to 90.6
+  assert.equal(typicalRoll("crit", 100), 7.8); // 5.2% to 10.4%
+  assert.equal(typicalRoll("affinity", 100), 3.9);
+  assert.equal(typicalRoll("max_bellstrike", 100), 38.6); // 25.7 to 51.4
+  assert.equal(typicalRoll("nope", 100), null);
 });

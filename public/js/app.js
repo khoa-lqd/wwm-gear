@@ -1,6 +1,6 @@
 import { BUILDS } from "./data/builds.js";
-import { STATS, WEAPONS, TIERS, DEFAULT_TIER, ATTUNE_KEYS, capOf, pathLabel, RELAY_SHARE } from "./data/stats.js";
-import { gradeSet, cellLabel, statLabel } from "./score.js";
+import { STATS, WEAPONS, TIERS, DEFAULT_TIER, ATTUNE_KEYS, capOf, typicalRoll, pathLabel, RELAY_SHARE } from "./data/stats.js";
+import { gradeSet, cellLabel, statLabel, VERDICTS } from "./score.js";
 import { toPiece } from "./parse.js";
 
 const SLOT_ORDER = ["w1", "w2", "disc", "pendant", "helmet", "chest", "greaves", "bracers"];
@@ -397,12 +397,21 @@ function renderSlots(result) {
     piece.lines.forEach((line, i) => {
       const gl = g?.lines?.find((x) => x.origIndex === i);
       const sel = statOptions(line.key);
-      sel.addEventListener("change", () => { line.key = sel.value; save(); render(); });
-      const val = el("input", { type: "number", step: "0.1", min: "0", value: line.value ?? "", "aria-label": "Value" });
+      sel.addEventListener("change", () => {
+        // a new stat starts at its typical roll (middle of its range); edit the value to the real one
+        line.key = sel.value;
+        line.value = line.key ? typicalRoll(line.key, piece.tier) : null;
+        save(); render();
+      });
+      const typical = line.key ? typicalRoll(line.key, piece.tier) : null;
+      const val = el("input", {
+        type: "number", step: "0.1", min: "0", value: line.value ?? "", "aria-label": "Value",
+        placeholder: typical ?? "", title: typical ? `Typical roll: ${typical}` : "",
+      });
       val.addEventListener("change", () => { line.value = val.value === "" ? null : Number(val.value); save(); render(); });
       const cap = line.key ? capOf(line.key, piece.tier) : null;
       const title = [line.turned ? "[Turn] retuned line" : "", i === 0 ? "Line 1 (initial, can't be retuned)" : "",
-        cap ? `Max at Tier ${piece.tier}: ${cap}${STATS[line.key]?.pct ? "%" : ""}` : "",
+        cap ? `Tier ${piece.tier}: typical ${typical}, max ${cap}${STATS[line.key]?.pct ? "%" : ""}` : "",
         gl && line.key ? `${MARK_TITLE[gl.verdict]}${gl.share != null ? ` (${Math.round(gl.share * 100)}% of max)` : ""}` : ""]
         .filter(Boolean).join(" · ");
       const mark = el("span", {
@@ -508,17 +517,19 @@ function renderResult(result) {
     );
   }
 
-  // upgrades: only for a full set
+  // what to do with each piece: only for a full set
   const ups = $("#upgrades");
   ups.replaceChildren();
   $("#upgradesNote").hidden = result.complete;
+  $("#upgradesLegend").hidden = !result.complete;
   if (result.complete) {
-    for (const a of result.actions.slice(0, 6)) {
+    for (const v of result.verdicts) {
       ups.append(el("li", {},
-        el("span", { class: "where", text: `${slotName(a.piece)}: ` }), a.text, " ",
-        el("span", { class: "gain", text: `up to +${(a.setGain * 100).toFixed(1)}%` })));
+        el("span", { class: `vtag ${v.tag}`, text: VERDICTS[v.tag] }),
+        el("span", { class: "where" }, slotName(v.piece), el("small", { text: `${Math.round(v.score * 100)}%` })),
+        el("span", { class: "gain", text: v.gain >= 0.0005 ? `up to +${(v.gain * 100).toFixed(1)}%` : "" }),
+        el("span", { class: "why", text: v.notes.join(" ") })));
     }
-    if (!ups.children.length) ups.append(el("li", { text: "Nothing to fix: every line fits your build." }));
   }
 
   // budget
