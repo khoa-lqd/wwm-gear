@@ -136,10 +136,13 @@ const ERRORS = {
 };
 
 async function addFiles(files) {
-  const images = files.filter((f) => /^image\/(png|jpeg|webp)$/.test(f.type)).slice(0, 8);
+  const all = files.filter((f) => /^image\/(png|jpeg|webp)$/.test(f.type));
+  const images = all.slice(0, 8);
   if (!images.length) return;
   const queue = $("#queue");
-  // read two at a time to stay friendly with the rate limit
+  if (all.length > images.length) {
+    queue.append(el("li", { class: "err", text: `Only the first 8 images are read (a set has 8 pieces); ${all.length - 8} skipped.` }));
+  }
   const jobs = images.map((f) => {
     const li = el("li", { text: `Reading ${f.name || "pasted image"}…` });
     queue.append(li);
@@ -161,7 +164,11 @@ async function addFiles(files) {
       li.classList.add("err");
     }
   };
-  for (let i = 0; i < jobs.length; i += 2) await Promise.all(jobs.slice(i, i + 2).map(run));
+  // 4 readers in parallel, each taking the next image as soon as it is free
+  // (8 images stay well under the Worker's 20 reads a minute)
+  let next = 0;
+  const reader = async () => { while (next < jobs.length) await run(jobs[next++]); };
+  await Promise.all(Array.from({ length: Math.min(4, jobs.length) }, reader));
   setTimeout(() => { for (const li of [...queue.children]) if (!li.classList.contains("err")) li.remove(); }, 6000);
 }
 
