@@ -37,10 +37,17 @@
       <div class="drop-in">
         <div class="drop-icon">📷</div>
         <p class="drop-title">Paste (Ctrl+V), drop or <button type="button" class="linkish" id="pick">choose</button> gear screenshots</p>
-        <p class="hint">One tooltip per screenshot, any order, up to 8. Hover the item in game and capture the whole tooltip.</p>
+        <p class="hint">One tooltip per screenshot, any order. Check the tray, then press Import. Hover the item in game and capture the whole tooltip.</p>
         <p class="hint">Screenshots are read by an AI model on Cloudflare and then discarded. Nothing is stored.</p>
       </div>
-      <ul class="queue" id="queue"></ul>
+      <div class="tray-wrap" id="trayWrap">
+        <ul class="tray" id="tray"></ul>
+        <p class="hint" id="trayNote"></p>
+        <div class="tray-bar" id="trayBar" hidden>
+          <button type="button" class="btn primary" id="importBtn">Import</button>
+          <button type="button" class="btn" id="clearTray">Clear tray</button>
+        </div>
+      </div>
     </section>
 
     <section class="panel result" id="result" hidden>

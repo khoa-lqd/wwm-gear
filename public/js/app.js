@@ -123,6 +123,9 @@ function initDrop() {
     e.preventDefault(); drop.classList.remove("over");
     addFiles([...e.dataTransfer.files]);
   });
+  $("#trayWrap").addEventListener("click", (e) => e.stopPropagation());
+  $("#importBtn").addEventListener("click", () => importItems(tray.filter((t) => t.status === "pending")));
+  $("#clearTray").addEventListener("click", () => { for (const t of [...tray]) if (t.status !== "reading") removeFromTray(t); });
   window.addEventListener("paste", (e) => {
     const files = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith("image/"));
     if (files.length) { e.preventDefault(); addFiles(files); }
@@ -135,41 +138,76 @@ const ERRORS = {
   unreadable: "Couldn't read a gear tooltip in that image.", empty: "Empty file.",
 };
 
-async function addFiles(files) {
-  const all = files.filter((f) => /^image\/(png|jpeg|webp)$/.test(f.type));
-  const images = all.slice(0, 8);
-  if (!images.length) return;
-  const queue = $("#queue");
-  if (all.length > images.length) {
-    queue.append(el("li", { class: "err", text: `Only the first 8 images are read (a set has 8 pieces); ${all.length - 8} skipped.` }));
+// Screenshots wait in the tray until Import is pressed; nothing is sent before that.
+const TRAY_MAX = 20; // the Worker allows 20 reads a minute per visitor
+const tray = []; // { id, file, url, status: "pending" | "reading" | "done" | "error", msg }
+let trayId = 0;
+
+function addFiles(files) {
+  const images = files.filter((f) => /^image\/(png|jpeg|webp)$/.test(f.type));
+  const room = TRAY_MAX - tray.length;
+  for (const file of images.slice(0, Math.max(room, 0))) {
+    tray.push({ id: ++trayId, file, url: URL.createObjectURL(file), status: "pending", msg: "" });
   }
-  const jobs = images.map((f) => {
-    const li = el("li", { text: `Reading ${f.name || "pasted image"}…` });
-    queue.append(li);
-    return { f, li };
-  });
-  const run = async ({ f, li }) => {
-    try {
-      const res = await fetch("/api/read", { method: "POST", headers: { "content-type": f.type }, body: f });
-      const body = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(ERRORS[body.error] ?? `Error ${res.status}`);
-      const { piece, problems } = toPiece(body.reading);
-      if (!piece.slot) throw new Error(problems[0] ?? "Not a gear tooltip.");
-      const where = place(piece);
-      li.textContent = `${piece.name || "Piece"} → ${where}${problems.length ? ` (check: ${problems.join(" ")})` : ""}`;
-      if (problems.length) li.classList.add("err");
-      save(); render();
-    } catch (err) {
-      li.textContent = `${f.name || "Image"}: ${err.message}`;
-      li.classList.add("err");
-    }
-  };
-  // 4 readers in parallel, each taking the next image as soon as it is free
-  // (8 images stay well under the Worker's 20 reads a minute)
+  $("#trayNote").textContent = images.length > room
+    ? `The tray holds ${TRAY_MAX} screenshots; ${images.length - Math.max(room, 0)} not added.` : "";
+  renderTray();
+}
+
+function removeFromTray(item) {
+  URL.revokeObjectURL(item.url);
+  tray.splice(tray.indexOf(item), 1);
+  renderTray();
+}
+
+function renderTray() {
+  const list = $("#tray");
+  list.replaceChildren(...tray.map((item) => {
+    const name = item.file.name || "pasted image";
+    const badge = { reading: "…", done: "✓", error: "!" }[item.status];
+    return el("li", { class: `tile ${item.status}`, title: item.msg ? `${name}: ${item.msg}` : name }, [
+      el("div", { class: "thumb" }, [
+        el("img", { src: item.url, alt: name }),
+        ...(badge ? [el("span", { class: "badge", text: badge })] : []),
+        el("button", { type: "button", class: "tile-x", "aria-label": `Remove ${name}`, text: "×",
+          disabled: item.status === "reading", onclick: () => removeFromTray(item) }),
+      ]),
+      el("div", { class: "tile-name", text: item.status === "pending" || item.status === "reading" ? name : item.msg }),
+      ...(item.status === "error"
+        ? [el("button", { type: "button", class: "tile-retry", text: "Retry", onclick: () => importItems([item]) })] : []),
+    ]);
+  }));
+  const pending = tray.filter((t) => t.status === "pending").length;
+  const busy = tray.some((t) => t.status === "reading");
+  $("#trayBar").hidden = tray.length === 0;
+  const imp = $("#importBtn");
+  imp.textContent = busy ? "Reading…" : `Import ${pending} screenshot${pending === 1 ? "" : "s"}`;
+  imp.disabled = busy || pending === 0;
+}
+
+async function readOne(item) {
+  item.status = "reading"; item.msg = ""; renderTray();
+  try {
+    const res = await fetch("/api/read", { method: "POST", headers: { "content-type": item.file.type }, body: item.file });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(ERRORS[body.error] ?? `Error ${res.status}`);
+    const { piece, problems } = toPiece(body.reading);
+    if (!piece.slot) throw new Error(problems[0] ?? "Not a gear tooltip.");
+    const where = place(piece);
+    item.status = "done";
+    item.msg = `${piece.name || "Piece"} → ${where}${problems.length ? ` (check: ${problems.join(" ")})` : ""}`;
+    save(); render();
+  } catch (err) {
+    item.status = "error"; item.msg = err.message;
+  }
+  renderTray();
+}
+
+// 4 readers in parallel, each taking the next screenshot as soon as it is free
+async function importItems(items) {
   let next = 0;
-  const reader = async () => { while (next < jobs.length) await run(jobs[next++]); };
-  await Promise.all(Array.from({ length: Math.min(4, jobs.length) }, reader));
-  setTimeout(() => { for (const li of [...queue.children]) if (!li.classList.contains("err")) li.remove(); }, 6000);
+  const reader = async () => { while (next < items.length) await readOne(items[next++]); };
+  await Promise.all(Array.from({ length: Math.min(4, items.length) }, reader));
 }
 
 /** Put a read piece in its slot; returns the slot's label. */
