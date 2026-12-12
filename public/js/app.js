@@ -68,6 +68,7 @@ function initSetup() {
   }
   sel.value = state.buildId;
   sel.addEventListener("change", () => { state.buildId = sel.value; save(); render(); });
+  buildPicker(sel, byPath);
 
   const tier = $("#tier");
   if (state.tier > MAX_SHOWN_TIER) state.tier = DEFAULT_TIER;
@@ -88,6 +89,54 @@ function initSetup() {
   const setFile = $("#setFile");
   $("#importSet").addEventListener("click", () => setFile.click());
   setFile.addEventListener("change", () => { if (setFile.files[0]) importSet(setFile.files[0]); setFile.value = ""; });
+}
+
+// ---------- build picker: a listbox over the hidden <select>, with each path's icon at the row's end ----------
+const pathIcon = (b) => `/img/paths/${b.id.split("-")[1]}.png`;
+const buildText = (b) => `${b.name} · ${b.variant} (${b.role})`;
+
+function buildPicker(sel, byPath) {
+  sel.hidden = true;
+  const btn = el("button", { type: "button", class: "picker-btn", "aria-haspopup": "listbox", "aria-expanded": "false" });
+  const list = el("ul", { class: "picker-list", role: "listbox", tabindex: "-1", hidden: true });
+  const opts = [];
+  for (const [path, builds] of Object.entries(byPath)) {
+    list.append(el("li", { class: "picker-group", role: "presentation", text: pathLabel(path) }));
+    for (const b of builds) {
+      const li = el("li", { class: "picker-opt", role: "option", "data-id": b.id },
+        el("span", {}, buildText(b), el("img", { src: pathIcon(b), alt: "", width: 48, height: 48 })));
+      li.addEventListener("click", () => choose(b.id));
+      li.addEventListener("mousemove", () => focus(opts.indexOf(li)));
+      opts.push(li); list.append(li);
+    }
+  }
+  sel.after(btn, list);
+  $('label[for="build"]')?.addEventListener("click", (e) => { e.preventDefault(); btn.focus(); });
+  let active = -1;
+  const focus = (i) => { opts[active]?.classList.remove("active"); active = Math.max(0, Math.min(i, opts.length - 1)); opts[active].classList.add("active"); };
+  const show = () => {
+    const b = BUILDS.find((x) => x.id === sel.value);
+    btn.setAttribute("aria-label", `Your build: ${buildText(b)}`);
+    btn.replaceChildren(el("span", {}, buildText(b), el("img", { src: pathIcon(b), alt: "", width: 48, height: 48 })));
+    opts.forEach((o) => o.setAttribute("aria-selected", String(o.dataset.id === sel.value)));
+  };
+  const open = (on) => {
+    list.hidden = !on; btn.setAttribute("aria-expanded", String(on));
+    if (on) { focus(opts.findIndex((o) => o.dataset.id === sel.value)); opts[active].scrollIntoView({ block: "nearest" }); }
+  };
+  const choose = (id) => { open(false); btn.focus(); if (id !== sel.value) { sel.value = id; sel.dispatchEvent(new Event("change")); } show(); };
+  btn.addEventListener("click", () => open(list.hidden));
+  btn.addEventListener("keydown", (e) => {
+    const isOpen = !list.hidden;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault(); if (!isOpen) return open(true);
+      focus(active + (e.key === "ArrowDown" ? 1 : -1)); opts[active].scrollIntoView({ block: "nearest" });
+    } else if ((e.key === "Enter" || e.key === " ") && isOpen) { e.preventDefault(); choose(opts[active].dataset.id); }
+    else if (e.key === "Escape" && isOpen) { e.preventDefault(); open(false); }
+  });
+  document.addEventListener("click", (e) => { if (!list.hidden && !btn.contains(e.target) && !list.contains(e.target)) open(false); });
+  sel.addEventListener("change", show); // imports set sel.value then call render; keep the button in step
+  show();
 }
 
 // ---------- export / import a gear set (a JSON file; the page itself keeps it in localStorage) ----------
@@ -134,6 +183,7 @@ async function importSet(file) {
     if (Object.values(state.slots).some(Boolean) && !confirm("Replace the gear on this page with the imported set?")) return;
     state = next;
     $("#build").value = state.buildId;
+    $("#build").dispatchEvent(new Event("change"));
     $("#tier").value = String(Math.min(state.tier, MAX_SHOWN_TIER));
     save(); render();
   } catch (err) {
