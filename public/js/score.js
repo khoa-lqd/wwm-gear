@@ -255,9 +255,8 @@ export function gradeSet(pieces, build) {
   const partial = fitting.length ? fitting.reduce((s, g) => s + g.score, 0) / fitting.length : 0;
 
   // line budget: what the set has vs what the build wants
-  // `have` counts lines (missing / overused); `rolls` sums their roll shares (quality)
+  // `have` counts lines (missing / overused)
   const have = {};
-  const rolls = {};
   const wasted = [];
   for (const g of graded) {
     for (const l of g.piece.lines) {
@@ -265,7 +264,6 @@ export function gradeSet(pieces, build) {
       const bucket = budgetBucket(l.key, build);
       if (bucket) {
         have[bucket[0]] = (have[bucket[0]] ?? 0) + units * bucket[1];
-        rolls[bucket[0]] = (rolls[bucket[0]] ?? 0) + (rollShare(l, g.piece.tier) ?? 1) * bucket[1];
       } else if (DEFENSIVE.has(l.key) || isAvoided(l.key, build)) {
         wasted.push({ key: l.key, label: statLabel(l.key), slot: g.piece, reason: DEFENSIVE.has(l.key) ? "defensive line, no damage" : "this build avoids it" });
       } else if (build.budget.flex) {
@@ -275,14 +273,12 @@ export function gradeSet(pieces, build) {
       }
     }
   }
-  const scale = Math.min(1, pieces.length / 8);
+  // always against the full 40-line plan, however many pieces are in
   const budget = Object.entries(build.budget).map(([key, want]) => {
-    const target = want * scale;
     const got = have[key] ?? 0;
-    const diff = got - target;
+    const diff = got - want;
     const status = diff <= -0.5 ? "missing" : diff >= 0.5 ? "over" : "ok";
-    const avgRoll = got > 0 && rolls[key] != null ? rolls[key] / got : null;
-    return { key, label: BUDGET_LABEL[key] ?? statLabel(key), want, target, got, diff, status, avgRoll };
+    return { key, label: BUDGET_LABEL[key] ?? statLabel(key), want, got, diff, status };
   });
 
   const actions = graded

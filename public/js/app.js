@@ -492,48 +492,46 @@ function slotName(piece) {
 }
 
 function renderResult(result) {
-  const show = result && result.pieces.length;
-  $("#result").hidden = !show;
-  $("#analysis").hidden = !show;
-  if (!show) return;
-  const pct = Math.round(result.overall * 1000) / 10;
   const n = result.pieces.length;
-  $("#ring").innerHTML = `${ringSvg(result.overall)}<div class="num"><b>${pct}%</b><span>graduation</span></div>`;
-  const fit = result.pieces.filter((p) => p.fits).length;
-  $("#scoreText").replaceChildren(
-    el("h3", { text: result.complete ? "Your full set" : `${n} of 8 pieces graded` }),
-    el("p", { text: result.complete
-      ? `Gold mark = a perfect relayed set (${RELAY_SHARE * 100}%). Above it means max-roll gear.`
-      : `Missing pieces count as 0. The ${n} piece${n > 1 ? "s" : ""} you added average ${Math.round(result.partial * 1000) / 10}%.` }),
-    ...(fit < n ? [el("p", { text: `${n - fit} piece(s) don't belong to ${build().name}.` })] : []),
-  );
+  $("#result").hidden = !n;
 
-  // upgrades
+  if (n) {
+    const pct = Math.round(result.overall * 1000) / 10;
+    $("#ring").innerHTML = `${ringSvg(result.overall)}<div class="num"><b>${pct}%</b><span>graduation</span></div>`;
+    const fit = result.pieces.filter((p) => p.fits).length;
+    $("#scoreText").replaceChildren(
+      el("h3", { text: result.complete ? "Your full set" : `${n} of 8 pieces graded` }),
+      el("p", { text: result.complete
+        ? `Gold mark = a perfect relayed set (${RELAY_SHARE * 100}%). Above it means max-roll gear.`
+        : `Missing pieces count as 0. The ${n} piece${n > 1 ? "s" : ""} you added average ${Math.round(result.partial * 1000) / 10}%.` }),
+      ...(fit < n ? [el("p", { text: `${n - fit} piece(s) don't belong to ${build().name}.` })] : []),
+    );
+  }
+
+  // upgrades: only for a full set
   const ups = $("#upgrades");
   ups.replaceChildren();
-  const missing = SLOT_ORDER.filter((k) => !state.slots[k]).map((k) => SLOT_OF[k] === "weapon" ? "a weapon" : SLOT_LABEL[k]);
-  for (const a of result.actions.slice(0, 6)) {
-    ups.append(el("li", {},
-      el("span", { class: "where", text: `${slotName(a.piece)}: ` }), a.text, " ",
-      el("span", { class: "gain", text: `up to +${(a.setGain * 100).toFixed(1)}%` })));
+  $("#upgradesNote").hidden = result.complete;
+  if (result.complete) {
+    for (const a of result.actions.slice(0, 6)) {
+      ups.append(el("li", {},
+        el("span", { class: "where", text: `${slotName(a.piece)}: ` }), a.text, " ",
+        el("span", { class: "gain", text: `up to +${(a.setGain * 100).toFixed(1)}%` })));
+    }
+    if (!ups.children.length) ups.append(el("li", { text: "Nothing to fix: every line fits your build." }));
   }
-  if (missing.length) ups.append(el("li", { text: `Add ${missing.join(", ")} to get a complete grade.` }));
-  if (!ups.children.length) ups.append(el("li", { text: "Nothing to fix: every line fits your build." }));
 
   // budget
-  $("#budgetNote").textContent = result.complete
-    ? "Lines of each stat across your 8 pieces, against the build's 40-line plan. Avg roll = how close those lines are to max."
-    : `Targets are scaled to the ${n} pieces you added (×${n}/8). Add all 8 for exact numbers.`;
+  $("#budgetNote").textContent = "Lines of each stat across your gear, against the build's 40-line plan for all 8 pieces.";
   const tb = $("#budget tbody");
   tb.replaceChildren();
   const order = { missing: 0, over: 1, ok: 2 };
   for (const r of [...result.budget].sort((a, b) => order[a.status] - order[b.status] || Math.abs(b.diff) - Math.abs(a.diff))) {
-    const status = r.status === "missing" ? `missing ${Math.abs(r.diff).toFixed(1)}` : r.status === "over" ? `over by ${r.diff.toFixed(1)}` : "on target";
+    const status = r.status === "missing" ? `missing ${Math.round(-r.diff)}` : r.status === "over" ? `over by ${Math.round(r.diff)}` : "on target";
     tb.append(el("tr", {},
       el("td", { text: r.label }),
-      el("td", { text: result.complete ? `${r.want}` : `${r.target.toFixed(1)} (${r.want} in 8)` }),
-      el("td", { text: `${+r.got.toFixed(1)}` }),
-      el("td", { text: r.avgRoll == null ? "—" : `${Math.round(r.avgRoll * 100)}%` }),
+      el("td", { text: `${r.want}` }),
+      el("td", { text: `${Math.round(r.got)}` }),
       el("td", {}, el("span", { class: `pill ${r.status}`, text: status }))));
   }
   const w = $("#wasted");
@@ -556,11 +554,8 @@ function render() {
     ...state.slots[k],
     lines: state.slots[k].lines.map((l, i) => ({ ...l, origIndex: i })).filter((l) => l.key),
   }));
-  let result = null;
-  if (pieces.length) {
-    result = gradeSet(pieces, build());
-    result.entries = keys.map((k, i) => [k, result.pieces[i]]);
-  }
+  const result = gradeSet(pieces, build());
+  result.entries = keys.map((k, i) => [k, result.pieces[i]]);
   renderSlots(result);
   renderResult(result);
 }
