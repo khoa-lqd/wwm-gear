@@ -124,6 +124,8 @@ test("Bolt's two spears each take one spear template", () => {
 test("tooltip text resolves to stat keys, typos included", () => {
   assert.equal(resolveStat("Max Physical Attack"), "maxPhys");
   assert.equal(resolveStat("[Turn]Max Physical Attack"), "maxPhys");
+  assert.equal(resolveStat("Sword DMG Boost"), "art_sword"); // wording since the 2026 retranslation
+  assert.equal(resolveStat("Art of Sword DMG Boost"), "art_sword");
   assert.equal(resolveStat("Max Void Attack"), "maxVoid");
   assert.equal(resolveStat("Critlcal Rate"), "crit");
   assert.equal(resolveStat("Art of Mo Blade DMG Boost"), "art_moBlade");

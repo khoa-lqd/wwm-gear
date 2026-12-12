@@ -69,7 +69,7 @@ function bestAssignment(lines, cells, piece, build) {
 }
 
 export function statLabel(key, piece) {
-  if (key === "art") return piece?.weapon ? WEAPONS[piece.weapon].art : "Art of <weapon> DMG Boost";
+  if (key === "art") return piece?.weapon ? WEAPONS[piece.weapon].art : "<Weapon> DMG Boost";
   if (key === "minOtherPath") return "Min attack of another path";
   if (key === "mystic") return "Mystic Skill DMG Boost";
   return STATS[key]?.label ?? key;
@@ -234,7 +234,7 @@ export function budgetBucket(key, build) {
 
 export const BUDGET_LABEL = {
   attr: "Path or Formless attack", pam: "Power / Agility / Momentum", flex: "Flexible lines",
-  art: "Art of <weapon> DMG Boost", mystic: "Mystic Skill DMG Boost",
+  art: "<Weapon> DMG Boost", mystic: "Mystic Skill DMG Boost",
 };
 
 /**

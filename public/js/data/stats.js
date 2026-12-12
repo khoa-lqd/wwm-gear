@@ -27,16 +27,16 @@ const PATH_LABEL = { bellstrike: "Bellstrike", stonesplit: "Stonesplit", silkbin
 
 // Weapon types as the tooltip names them ("Weapon - Mo Blade").
 export const WEAPONS = {
-  sword: { label: "Sword", art: "Art of Sword DMG Boost", aliases: ["sword"] },
-  spear: { label: "Spear", art: "Art of Spear DMG Boost", aliases: ["spear"] },
-  moBlade: { label: "Mo Blade", art: "Art of Mo Blade DMG Boost", aliases: ["mo blade", "moblade"] },
-  hengBlade: { label: "Heng Blade", art: "Art of Heng Blade DMG Boost", aliases: ["heng blade", "tang blade"] },
-  umbrella: { label: "Umbrella", art: "Art of Umbrella DMG Boost", aliases: ["umbrella"] },
-  fan: { label: "Fan", art: "Art of Fan DMG Boost", aliases: ["fan"] },
-  ropeDart: { label: "Rope Dart", art: "Art of Rope Dart DMG Boost", aliases: ["rope dart", "ropedart"] },
-  gauntlets: { label: "Gauntlets", art: "Art of Gauntlets DMG Boost", aliases: ["gauntlets", "gauntlet", "fist", "fists"] },
-  dualBlades: { label: "Dual Blades", art: "Art of Dual Blades DMG Boost", aliases: ["dual blades", "twinblades", "twinblade", "twin blades"] },
-  drum: { label: "Ribbon & Drum", art: "Art of Ribbon & Drum DMG Boost", aliases: ["drum", "ribbon & drum", "ribbon and drum", "waist drum"] },
+  sword: { label: "Sword", art: "Sword DMG Boost", aliases: ["sword"] },
+  spear: { label: "Spear", art: "Spear DMG Boost", aliases: ["spear"] },
+  moBlade: { label: "Mo Blade", art: "Mo Blade DMG Boost", aliases: ["mo blade", "moblade"] },
+  hengBlade: { label: "Heng Blade", art: "Heng Blade DMG Boost", aliases: ["heng blade", "tang blade"] },
+  umbrella: { label: "Umbrella", art: "Umbrella DMG Boost", aliases: ["umbrella"] },
+  fan: { label: "Fan", art: "Fan DMG Boost", aliases: ["fan"] },
+  ropeDart: { label: "Rope Dart", art: "Rope Dart DMG Boost", aliases: ["rope dart", "ropedart"] },
+  gauntlets: { label: "Gauntlets", art: "Gauntlets DMG Boost", aliases: ["gauntlets", "gauntlet", "fist", "fists"] },
+  dualBlades: { label: "Dual Blades", art: "Dual Blades DMG Boost", aliases: ["dual blades", "twinblades", "twinblade", "twin blades"] },
+  drum: { label: "Ribbon & Drum", art: "Ribbon & Drum DMG Boost", aliases: ["drum", "ribbon & drum", "ribbon and drum", "waist drum"] },
 };
 
 export const SLOTS = {
@@ -65,7 +65,7 @@ for (const p of PATHS) {
   def(`min_${p}`, `Min ${PATH_LABEL[p]} Attack`, "element", false);
 }
 for (const [w, info] of Object.entries(WEAPONS)) {
-  const extra = info.aliases.flatMap((a) => [`Art of ${a} DMG Boost`, `Art of ${a} Boost`, `${a} Martial Art DMG Boost`]);
+  const extra = info.aliases.flatMap((a) => [`Art of ${a} DMG Boost`, `Art of ${a} Boost`, `${a} Martial Art DMG Boost`, `${a} DMG Boost`]);
   def(`art_${w}`, info.art, "art", true, extra);
 }
 def("allMartial", "All Martial Arts DMG Boost", "allMartial", true, ["All Martial Arts Boost", "All Martial Art DMG Boost"]);
