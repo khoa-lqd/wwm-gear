@@ -94,6 +94,11 @@ function initSetup() {
 // ---------- build picker: a listbox over the hidden <select>, with each path's icon at the row's end ----------
 const pathIcon = (b) => `/img/paths/${b.id.split("-")[1]}.png`;
 const buildText = (b) => `${b.name} · ${b.variant} (${b.role})`;
+/** The game's path badge: a rounded bar in the path's colour, "Path - Sub" and the path icon at the end. */
+const pathPill = (b) => el("span", { class: `path-pill p-${b.path}` },
+  el("span", { class: "pill-name" }, b.name.replace(" ", " - "),
+    el("img", { src: pathIcon(b), alt: "", width: 34, height: 34 })),
+  el("span", { class: "pill-variant", text: b.variant.replace(/^(Max|Min)\b/, "$1 build") }));
 
 function buildPicker(sel, byPath) {
   sel.hidden = true;
@@ -104,7 +109,7 @@ function buildPicker(sel, byPath) {
     list.append(el("li", { class: "picker-group", role: "presentation", text: pathLabel(path) }));
     for (const b of builds) {
       const li = el("li", { class: "picker-opt", role: "option", "data-id": b.id },
-        el("span", {}, buildText(b), el("img", { src: pathIcon(b), alt: "", width: 48, height: 48 })));
+        pathPill(b));
       li.addEventListener("click", () => choose(b.id));
       li.addEventListener("mousemove", () => focus(opts.indexOf(li)));
       opts.push(li); list.append(li);
@@ -117,7 +122,7 @@ function buildPicker(sel, byPath) {
   const show = () => {
     const b = BUILDS.find((x) => x.id === sel.value);
     btn.setAttribute("aria-label", `Your build: ${buildText(b)}`);
-    btn.replaceChildren(el("span", {}, buildText(b), el("img", { src: pathIcon(b), alt: "", width: 48, height: 48 })));
+    btn.replaceChildren(pathPill(b));
     opts.forEach((o) => o.setAttribute("aria-selected", String(o.dataset.id === sel.value)));
   };
   const open = (on) => {

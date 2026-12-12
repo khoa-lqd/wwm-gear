@@ -150,7 +150,6 @@ button.primary { background: var(--accent); color: #1b1608; border-color: var(--
 .field { position: relative; }
 .picker-btn { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px; text-align: left; padding: 6px 12px; }
 .picker-btn::after { content: "▾"; color: var(--muted); margin-left: 4px; }
-.picker-btn img, .picker-opt img { width: 48px; height: 48px; border-radius: 8px; flex-shrink: 0; }
 .picker-btn > span, .picker-opt > span { margin-right: auto; display: flex; align-items: center; gap: 10px; }
 .picker-opt { padding-top: 3px; padding-bottom: 3px; }
 .picker-list { position: absolute; z-index: 50; left: 0; right: 0; top: 100%; margin: 4px 0 0; padding: 4px 0; list-style: none; max-height: 60vh; overflow-y: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 12px 30px rgba(0,0,0,.5); }
@@ -158,3 +157,14 @@ button.primary { background: var(--accent); color: #1b1608; border-color: var(--
 .picker-opt { display: flex; align-items: center; gap: 10px; padding: 5px 14px 5px 26px; cursor: pointer; }
 .picker-opt.active { background: var(--panel-2); }
 .picker-opt[aria-selected="true"] { color: var(--accent); }
+/* path badge: the game's badge art per path (blank), build name and path icon on top */
+.path-pill { display: inline-flex; align-items: center; gap: 10px; min-width: 0; }
+.path-pill .pill-name { position: relative; display: inline-flex; align-items: center; width: 300px; height: 48px; padding: 0 60px 0 52px; box-sizing: border-box;
+  background: center / 100% 100% no-repeat; color: #eeeae4; font-size: 1rem; letter-spacing: .02em; white-space: nowrap; text-shadow: 0 1px 2px rgba(0,0,0,.35); }
+.path-pill img { position: absolute; right: 14px; top: 50%; width: 34px; height: 34px; transform: translateY(-50%); border-radius: 50%; }
+.path-pill .pill-variant { color: var(--muted); font-size: 0.85rem; white-space: nowrap; }
+.p-bamboocut .pill-name { background-image: url(/img/badges/bamboocut.png); }
+.p-bellstrike .pill-name { background-image: url(/img/badges/bellstrike.png); }
+.p-silkbind .pill-name { background-image: url(/img/badges/silkbind.png); }
+.p-stonesplit .pill-name { background-image: url(/img/badges/stonesplit.png); }
+.picker-opt[aria-selected="true"] .pill-variant { color: var(--accent); }
