@@ -84,6 +84,61 @@ function initSetup() {
     if (!confirm("Remove all gear from this page?")) return;
     state.slots = {}; save(); render();
   });
+  $("#exportSet").addEventListener("click", exportSet);
+  const setFile = $("#setFile");
+  $("#importSet").addEventListener("click", () => setFile.click());
+  setFile.addEventListener("change", () => { if (setFile.files[0]) importSet(setFile.files[0]); setFile.value = ""; });
+}
+
+// ---------- export / import a gear set (a JSON file; the page itself keeps it in localStorage) ----------
+const EXPORT_APP = "wwm-gear";
+
+function exportSet() {
+  const data = { app: EXPORT_APP, version: 1, exported: new Date().toISOString(),
+    buildId: state.buildId, tier: state.tier, slots: state.slots };
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+  const a = el("a", { href: URL.createObjectURL(blob), download: `wwm-gear-${state.buildId}-${new Date().toISOString().slice(0, 10)}.json` });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+/** Keeps only what the page understands; throws on anything that is not a gear set file. */
+function cleanSet(data) {
+  if (!data || typeof data !== "object" || (data.app && data.app !== EXPORT_APP)) throw new Error("Not a WWM Gear Check file.");
+  if (!BUILDS.some((b) => b.id === data.buildId)) throw new Error("Unknown build in the file.");
+  if (!data.slots || typeof data.slots !== "object") throw new Error("The file has no gear.");
+  const num = (v) => (v === "" || v == null || !Number.isFinite(Number(v)) ? "" : Number(v));
+  const str = (v, max = 80) => (typeof v === "string" ? v.slice(0, max) : "");
+  const slots = {};
+  for (const key of SLOT_ORDER) {
+    const p = data.slots[key];
+    if (!p || typeof p !== "object" || !Array.isArray(p.lines)) continue;
+    slots[key] = {
+      name: str(p.name), slot: SLOT_OF[key] ?? key,
+      weapon: WEAPONS[p.weapon] ? p.weapon : null,
+      tier: TIERS.includes(Number(p.tier)) ? Number(p.tier) : DEFAULT_TIER,
+      rarity: p.rarity === "purple" ? "purple" : "gold",
+      relayed: p.relayed === true, manual: p.manual === true,
+      lines: p.lines.slice(0, 5).map((l) => ({ key: STATS[l?.key] ? l.key : null, value: num(l?.value), turned: l?.turned === true })),
+      attune: p.attune && typeof p.attune === "object"
+        ? { key: ATTUNE_KEYS.includes(p.attune.key) ? p.attune.key : null, name: str(p.attune.name, 120), value: num(p.attune.value) } : null,
+    };
+  }
+  return { buildId: data.buildId, tier: TIERS.includes(Number(data.tier)) ? Number(data.tier) : DEFAULT_TIER, slots };
+}
+
+async function importSet(file) {
+  try {
+    if (file.size > 200_000) throw new Error("File too big for a gear set.");
+    const next = cleanSet(JSON.parse(await file.text()));
+    if (Object.values(state.slots).some(Boolean) && !confirm("Replace the gear on this page with the imported set?")) return;
+    state = next;
+    $("#build").value = state.buildId;
+    $("#tier").value = String(Math.min(state.tier, MAX_SHOWN_TIER));
+    save(); render();
+  } catch (err) {
+    alert(`Couldn't import ${file.name}: ${err instanceof SyntaxError ? "not a valid JSON file." : err.message}`);
+  }
 }
 
 /** "A, B, C, 4th Inner Way, D, or, E, *" -> "A, B, C + 4th: D or E" */
