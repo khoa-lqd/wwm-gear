@@ -10,6 +10,27 @@
   <link rel="apple-touch-icon" href="/img/icon.webp">
 </head>
 <body>
+  <div class="splash" id="splash" aria-hidden="true">
+    <video id="splashVideo" src="/media/intro.mp4" poster="/media/intro.jpg" muted playsinline autoplay preload="auto"></video>
+    <div class="splash-title">WWM Gear Check</div>
+  </div>
+  <script>
+    // Intro shown once per browser tab: 5 s clip, then fades out; a click or a key skips it.
+    (() => {
+      const s = document.getElementById("splash"), v = document.getElementById("splashVideo");
+      const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if (sessionStorage.getItem("wwm-intro-seen") || reduce) { s.remove(); return; }
+      sessionStorage.setItem("wwm-intro-seen", "1");
+      let done = false;
+      const hide = () => { if (done) return; done = true; s.classList.add("out"); setTimeout(() => s.remove(), 600); };
+      v.addEventListener("ended", hide);
+      v.addEventListener("error", hide);
+      s.addEventListener("click", hide);
+      addEventListener("keydown", hide, { once: true });
+      setTimeout(hide, 6500); // never block the page longer than the clip
+      v.play().catch(() => setTimeout(hide, 1200));
+    })();
+  </script>
   <header class="top">
     <div class="wrap top-in">
       <div class="brand"><span class="mark">⚔</span> WWM Gear Check</div>
