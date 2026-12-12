@@ -366,14 +366,9 @@ function renderSlots(result) {
       piece.lines.forEach((l, i) => { l.turned = i === Number(turnSel.value); });
       save(); render();
     });
-    const tierSel = el("select", { "aria-label": "Tier" });
-    const tiers = SHOWN_TIERS.includes(piece.tier) ? SHOWN_TIERS : [...SHOWN_TIERS, piece.tier];
-    for (const t of tiers) tierSel.append(el("option", { value: t, text: `T${t}`, selected: t === piece.tier }));
-    tierSel.addEventListener("change", () => { piece.tier = Number(tierSel.value); save(); render(); });
     body.prepend(el("label", { class: "relay-toggle" }, relayed, "Relayed (lines capped at 94%, can't be retuned)"));
     body.append(el("div", { class: "flags" },
-      el("label", {}, "[Turn]:", turnSel),
-      el("label", {}, "Tier", tierSel)));
+      el("label", { title: "The one line you retuned (shown as [Turn] in game)" }, "Tune:", turnSel)));
 
     // attunement
     body.append(attuneRow(piece, g));

@@ -55,9 +55,10 @@ button.primary { background: var(--accent); color: #1b1608; border-color: var(--
 .slot.empty { opacity: 0.85; }
 .slot.nofit { border-color: var(--bad); }
 .slot-head { display: flex; justify-content: space-between; gap: 8px; align-items: flex-start; }
+.slot-head > div:first-child { min-width: 0; }
 .slot-name { font-weight: 700; }
 .item-name { color: var(--muted); font-size: 0.85rem; min-height: 1.2em; }
-.slot-score { font-size: 1.4rem; font-weight: 700; }
+.slot-score { font-size: 1.4rem; font-weight: 700; display: flex; align-items: center; white-space: nowrap; flex-shrink: 0; }
 .slot-body { margin-top: 8px; display: flex; flex-direction: column; gap: 8px; flex: 1; }
 .slot-empty { color: var(--muted); font-size: 0.9rem; }
 .row { display: grid; grid-template-columns: 1fr 72px 26px; gap: 6px; align-items: center; }
