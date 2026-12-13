@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { BUILDS } from "../public/js/data/builds.js";
 import { capOf, typicalRoll } from "../public/js/data/stats.js";
 import { gradePiece, gradeSet, rollShare, assignSeats } from "../public/js/score.js";
-import { toPiece, resolveStat } from "../public/js/parse.js";
+import { toPiece, resolveStat, lineText } from "../public/js/parse.js";
 
 const build = (id) => BUILDS.find((b) => b.id === id);
 
@@ -236,4 +236,25 @@ test("typical roll is the middle of the 50-100% range", () => {
   assert.equal(typicalRoll("affinity", 100), 3.9);
   assert.equal(typicalRoll("max_bellstrike", 100), 38.6); // 25.7 to 51.4
   assert.equal(typicalRoll("nope", 100), null);
+});
+
+test("a line the reader can't name stays in its place, and a learned name is used next time", () => {
+  const reading = {
+    item_name: "Test Greaves", slot: "Greaves", weapon_type: "", tier: 100, rarity: "gold", relayed: false,
+    lines: [
+      { name: "Power", value: "57.4", turned: false },
+      { name: "Zorblax Damage vs Big Foes", value: "3.2%", turned: false },
+      { name: "Momentum", value: "55.9", turned: false },
+    ],
+    attunement: null,
+  };
+  const { piece, problems } = toPiece(reading);
+  assert.equal(piece.lines.length, 3);
+  assert.deepEqual(piece.lines[1], { key: "", value: 3.2, turned: false, raw: "Zorblax Damage vs Big Foes", unknown: true });
+  assert.equal(piece.lines[2].key, "momentum"); // still the 3rd line, not shifted up
+  assert.match(problems.join(" "), /not recognized/);
+  const learned = { [lineText("Zorblax Damage vs Big Foes")]: "boss" };
+  const again = toPiece({ ...reading, lines: [{ name: "[Turn]Zorblax Damage vs Big Foes", value: "3.4%" }] }, learned);
+  assert.equal(again.piece.lines[0].key, "boss");
+  assert.equal(again.piece.lines[0].turned, true);
 });

@@ -13,11 +13,20 @@ function lev(a, b) {
   return d[a.length][b.length];
 }
 
-/** Stat key for a line name as printed on the tooltip, or null. `pool` limits the candidates. */
-export function resolveStat(name, pool = null) {
-  const n = norm(String(name).replace(/^\[?turn\]?/i, ""));
+/** A line name as printed, without the [Turn] prefix, normalized: the key for names the player taught the site. */
+export function lineText(name) {
+  return norm(String(name ?? "").replace(/^\s*\[?\s*turn\s*\]?/i, ""));
+}
+
+/**
+ * Stat key for a line name as printed on the tooltip, or null. `pool` limits the candidates.
+ * `learned` maps lineText(name) -> stat key: names the player matched by hand earlier (checked first).
+ */
+export function resolveStat(name, pool = null, learned = {}) {
+  const n = lineText(name);
   if (!n) return null;
   const keys = pool ?? Object.keys(STATS);
+  if (learned[n] && keys.includes(learned[n])) return learned[n];
   let best = null;
   for (const k of keys) {
     for (const a of STATS[k].aliases) {
@@ -65,7 +74,7 @@ const MAIN_KEYS = Object.keys(STATS).filter((k) => !ATTUNE_KEYS.includes(k));
  * reading: { item_name, slot, weapon_type, tier, rarity, relayed, lines: [{ name, value, turned }], attunement: { name, value } }
  * Returns { piece, problems[] }
  */
-export function toPiece(reading) {
+export function toPiece(reading, learned = {}) {
   const problems = [];
   const slot = resolveSlot(reading.slot) ?? resolveSlot(reading.weapon_type);
   if (!slot) problems.push("Couldn't tell which gear piece this is.");
@@ -79,10 +88,12 @@ export function toPiece(reading) {
   const lines = [];
   for (const l of reading.lines ?? []) {
     const turned = Boolean(l.turned) || /\[\s*turn\s*\]/i.test(l.name ?? "");
-    const key = resolveStat(l.name, MAIN_KEYS);
+    const key = resolveStat(l.name, MAIN_KEYS, learned);
     const value = num(l.value);
     if (!key) {
-      problems.push(`Unknown line "${l.name}".`);
+      // keep it in its place with the value read: the player picks its stat on the card
+      problems.push(`Line not recognized: "${l.name}", pick its stat on the card.`);
+      lines.push({ key: "", value, turned, raw: String(l.name ?? ""), unknown: true });
       continue;
     }
     lines.push({ key, value, turned, raw: l.name });

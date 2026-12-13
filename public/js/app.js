@@ -1,12 +1,25 @@
 import { BUILDS } from "./data/builds.js";
 import { STATS, WEAPONS, TIERS, DEFAULT_TIER, ATTUNE_KEYS, capOf, typicalRoll, pathLabel, RELAY_SHARE } from "./data/stats.js";
 import { gradeSet, statLabel, VERDICTS } from "./score.js";
-import { toPiece } from "./parse.js";
+import { toPiece, lineText } from "./parse.js";
 
 const SLOT_ORDER = ["w1", "w2", "disc", "pendant", "helmet", "chest", "greaves", "bracers"];
 const SLOT_OF = { w1: "weapon", w2: "weapon", disc: "disc", pendant: "pendant", helmet: "helmet", chest: "chest", greaves: "greaves", bracers: "bracers" };
 const SLOT_LABEL = { disc: "Disc", pendant: "Pendant", helmet: "Helmet", chest: "Chestpiece", greaves: "Greaves", bracers: "Bracers" };
 const STORE = "wwm-gear-v1";
+// line names the player matched to a stat by hand (lineText -> stat key), used on the next screenshots
+const NAMES_STORE = "wwm-gear-names";
+const learnedNames = (() => { try { return JSON.parse(localStorage.getItem(NAMES_STORE)) ?? {}; } catch { return {}; } })();
+function learnName(raw, key) {
+  const t = lineText(raw);
+  if (!t || !key) return;
+  learnedNames[t] = key;
+  try { localStorage.setItem(NAMES_STORE, JSON.stringify(learnedNames)); } catch { /* storage full or off */ }
+  // the same unrecognized name elsewhere in the set takes the stat too
+  for (const p of Object.values(state.slots)) {
+    for (const l of p?.lines ?? []) if (l.unknown && lineText(l.raw) === t) { l.key = key; l.unknown = false; }
+  }
+}
 const MARK = { good: "✓", ok: "~", low: "↓", wrong: "✗", wasted: "✗", unknown: "?" };
 const MARK_TITLE = {
   good: "Right stat, good roll", ok: "Acceptable fallback stat", low: "Right stat, low roll",
@@ -173,7 +186,10 @@ function cleanSet(data) {
       tier: TIERS.includes(Number(p.tier)) ? Number(p.tier) : DEFAULT_TIER,
       rarity: p.rarity === "purple" ? "purple" : "gold",
       relayed: p.relayed === true, manual: p.manual === true,
-      lines: p.lines.slice(0, 5).map((l) => ({ key: STATS[l?.key] ? l.key : null, value: num(l?.value), turned: l?.turned === true })),
+      lines: p.lines.slice(0, 5).map((l) => ({
+        key: STATS[l?.key] ? l.key : null, value: num(l?.value), turned: l?.turned === true,
+        ...(l?.unknown === true && !STATS[l?.key] ? { unknown: true, raw: str(l.raw) } : {}),
+      })),
       attune: p.attune && typeof p.attune === "object"
         ? { key: ATTUNE_KEYS.includes(p.attune.key) ? p.attune.key : null, name: str(p.attune.name, 120), value: num(p.attune.value) } : null,
     };
@@ -305,7 +321,7 @@ async function readOne(item) {
     const res = await fetch("/api/read", { method: "POST", headers: { "content-type": item.file.type }, body: item.file });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(ERRORS[body.error] ?? `Error ${res.status}`);
-    const { piece, problems } = toPiece(body.reading);
+    const { piece, problems } = toPiece(body.reading, learnedNames);
     if (!piece.slot) throw new Error(problems[0] ?? "Not a gear tooltip.");
     const where = place(piece);
     item.status = "done";
@@ -394,13 +410,22 @@ function renderSlots(result) {
     }
     if (g && !g.fits) body.append(el("p", { class: "note bad", text: g.reason }));
 
+    // always 5 line slots, so a line the reader missed can be filled in here
+    while (piece.lines.length < 5) piece.lines.push({ key: "", value: null, turned: false });
     piece.lines.forEach((line, i) => {
       const gl = g?.lines?.find((x) => x.origIndex === i);
       const sel = statOptions(line.key);
       sel.addEventListener("change", () => {
-        // a new stat starts at its typical roll (middle of its range); edit the value to the real one
         line.key = sel.value;
-        line.value = line.key ? typicalRoll(line.key, piece.tier) : null;
+        if (line.unknown && line.key) {
+          // a line the reader couldn't name: keep the value it read, remember the name for next time
+          learnName(line.raw, line.key);
+          line.unknown = false;
+          if (line.value == null) line.value = typicalRoll(line.key, piece.tier);
+        } else {
+          // a new stat starts at its typical roll (middle of its range); edit the value to the real one
+          line.value = line.key ? typicalRoll(line.key, piece.tier) : null;
+        }
         save(); render();
       });
       const typical = line.key ? typicalRoll(line.key, piece.tier) : null;
@@ -417,8 +442,11 @@ function renderSlots(result) {
       const mark = el("span", {
         class: `mark-v v-${gl?.verdict ?? "unknown"}`, title, text: line.key ? MARK[gl?.verdict ?? "unknown"] : "",
       });
-      const row = el("div", { class: "row", title }, sel, val, mark);
+      const row = el("div", { class: `row${line.unknown ? " unknown-line" : ""}`, title }, sel, val, mark);
       body.append(row);
+      if (line.unknown) {
+        body.append(el("p", { class: "note unread", text: `Not recognized: "${line.raw}". Pick its stat above; it will be recognized next time.` }));
+      }
     });
 
     // flags
@@ -432,7 +460,7 @@ function renderSlots(result) {
     });
     body.prepend(el("label", { class: "relay-toggle" }, relayed, "Relayed (lines capped at 94%, can't be retuned)"));
     body.append(el("div", { class: "flags" },
-      el("label", { title: "The one line you retuned (shown as [Turn] in game)" }, "Tune:", turnSel)));
+      el("label", { title: "The one line you retuned (shown as [Turn] in game)" }, "Turn:", turnSel)));
 
     // attunement
     body.append(attuneRow(piece, g));

@@ -72,7 +72,8 @@ def("allMartial", "All Martial Arts DMG Boost", "allMartial", true, ["All Martia
 def("mystic", "All Mystic Skill DMG Boost", "mystic", true,
   ["Single-Target Mystic Skill DMG Boost", "Area Mystic Skill DMG Boost", "Mystic Skill DMG Boost"]);
 def("boss", "DMG Boost Vs. Boss Units", "boss", true,
-  ["DMG Boost vs Boss Units", "Combat Boost Against Boss Units", "vs Boss DMG", "Boss DMG Boost"]);
+  ["DMG Boost vs Boss Units", "Combat Boost Against Boss Units", "vs Boss DMG", "Boss DMG Boost",
+    "DMG Bonus vs Boss Units", "Boss DMG Bonus", "DMG Boost Against Boss Units", "DMG Boost Against Bosses"]);
 def("maxHp", "Max HP", "maxHp", false);
 def("physDef", "Physical Defense", "physDef", false);
 // 6th line (attunement)

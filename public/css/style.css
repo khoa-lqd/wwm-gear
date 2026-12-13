@@ -232,3 +232,7 @@ button.primary { background: var(--accent); color: #1b1608; border-color: var(--
   .slots { grid-template-columns: 1fr; }
   .slot-foot button, .flags select { min-height: 36px; }
 }
+
+/* a line the screenshot reader couldn't name */
+.row.unknown-line select { border-color: var(--low); box-shadow: 0 0 0 1px var(--low) inset; }
+.note.unread { color: var(--low); font-size: 0.8rem; margin-top: -4px; }
