@@ -72,15 +72,21 @@ Where Gears Meet because it states one line plan per build.
 
 ## 4. How the site rates gear
 
-1. **Piece %**: the piece's 5 lines are matched to the 5 lines the build wants on that slot (best matching).
-   A wanted stat scores its roll share (value ÷ tier max), a fallback stat 85% of that, any other stat 0.
-   Piece % = sum ÷ 5, so a missing line counts as 0.
-2. **Graduation %**: the average of all 8 pieces (missing pieces count 0). A perfect relayed set is 94% (gold mark).
-3. **What to fix**: a wrong line is *retune* if the piece can still retune it (not relayed, not line 1, and no other
-   [Turn] line), otherwise *replace*. A low roll (under 75% of max, the typical roll: rolls range from 50% to 100% of max) is *modulate* on relayed gear, otherwise *relay a better copy*.
-   Each action shows how much the graduation % would rise at most.
-4. **Missing / overused**: the lines of each stat across all pieces, against the build's 40-line plan. Lines the build
-   avoids, and defensive lines, are listed as wasted.
+1. **Whole-set fit**: the build's 40-line plan (how many lines of each stat) is filled by the lines of all 8 pieces
+   at once, whichever piece carries them: 2 Power on the Greaves and 2 Affinity on the Bracers count the same as the
+   other way round. Each line takes one seat of the plan; the assignment with the highest total roll wins
+   (a max-weight matching, `assignSeats` in `public/js/score.js`). A line of the stat itself always takes a seat before
+   a fallback line ("or …" in the guide, worth 85%). A line left without a seat is wrong: a stat the build doesn't use,
+   or one the set already has enough of (when a stat is over, the line left out is one that can still be retuned, else the lowest roll).
+2. **Piece %**: the roll shares (value ÷ tier max) of the piece's seated lines ÷ 5. **Graduation %**: the average of all
+   8 pieces (missing pieces count 0). A perfect relayed set is 94% (gold mark).
+3. **Verdict per piece**: *Tune* when a wrong line can still be retuned (not relayed, not line 1, no other [Turn] line),
+   a line is not out yet, or a relayed low roll can be modulated; *Temporary* for one wrong line no retune can fix, or when
+   the set misses a special line (Vs. Boss, All Martial Arts, Mystic: drop only, a few slots) and this is the weakest piece
+   that can carry it; *Replace* for two or more such lines; *Keep* otherwise. A low roll is under 75% of max (the typical
+   roll: rolls range from 50% to 100%). Every gain is a fresh fit of the whole set with the fix applied; for Temporary and
+   Replace it is the best copy of the piece (5 max-roll lines in the seats the set still has open).
+4. **Stats table**: raw line counts of each stat against the plan, so a surplus shows as "over".
 
 It is a line score, not a damage simulation: it does not know that one Crit line may be worth more than one Power line
 for a given build. Where Gears Meet runs a damage model for that; a later version of this site could weight lines per build.

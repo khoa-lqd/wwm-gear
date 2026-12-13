@@ -204,49 +204,7 @@ function pieceActions(piece, lines, openCells) {
   return actions.sort((a, b) => b.gain - a.gain);
 }
 
-// ---------- what to do with each piece ----------
-
-export const VERDICTS = {
-  keep: "Keep",
-  tune: "Tune",
-  temporary: "Temporary",
-  replace: "Replace",
-};
-
-const pct = (share) => `${Math.round((share ?? 0) * 100)}%`;
-
-/**
- * One verdict per graded piece: { tag, gain (set % it can add, 0..1), notes[] }.
- *   keep: every line fits; tune: something can be fixed on this piece (retune, tune, modulate);
- *   temporary: one wrong line that can't be retuned, wear it until a better piece drops;
- *   replace: two or more wrong lines that can't be retuned, or the piece isn't part of the build.
- */
-export function pieceVerdict(g) {
-  if (!g.fits) return { tag: "replace", gain: 0, notes: [g.reason] };
-  const by = Object.fromEntries(g.actions.map((a) => [a.kind, a]));
-  const notes = [];
-  if (by.retune) notes.push(`Retune ${statLabel(by.retune.line.key)} (line ${by.retune.line.index + 1}) into ${by.retune.into ?? "a stat your build uses"}.`);
-  if (by.tune) notes.push(`Tune ${by.tune.count} more line${by.tune.count > 1 ? "s" : ""}.`);
-  if (by.modulate) notes.push(`Modulate ${by.modulate.lines.map((l) => `${statLabel(l.key)} (${pct(l.share)})`).join(", ")}.`);
-  if (by.replace) notes.push(`Wrong line${by.replace.stuck > 1 ? "s" : ""}: ${by.replace.lines.map((l) => statLabel(l.key)).join(", ")} (${by.replace.short}).`);
-  if (by.lowroll) notes.push(`Low roll: ${by.lowroll.lines.map((l) => `${statLabel(l.key)} ${pct(l.share)}`).join(", ")}.`);
-
-  const fixable = ["retune", "tune", "modulate"].filter((k) => by[k]);
-  let tag;
-  if (by.replace?.stuck >= 2) tag = "replace";
-  else if (fixable.length) tag = "tune";
-  else if (by.replace) tag = "temporary";
-  else tag = "keep";
-  if (tag === "keep" && !notes.length) notes.push("Every line fits your build.");
-
-  // set % this piece can still add: the fixes on it, or a perfect copy for a piece to swap out
-  const gain = tag === "tune" ? fixable.reduce((s, k) => s + by[k].gain, 0)
-    : tag === "keep" ? 0
-    : 1 - g.score;
-  return { tag, gain: Math.min(gain, 1 - g.score) / 8, notes };
-}
-
-// ---------- whole set ----------
+// ---------- whole set: helpers ----------
 
 function isAttr(key, build) {
   if (key === "maxVoid" || key === "minVoid") return 1;
@@ -265,7 +223,7 @@ function isAvoided(key, build) {
   return false;
 }
 
-/** Which budget entry a stat line counts toward, with a weight. */
+/** Which budget entry a stat line counts toward, with a weight (for the line counts of the stats table). */
 export function budgetBucket(key, build) {
   const b = build.budget;
   if (key.startsWith("art_")) return b.art ? ["art", 1] : null;
@@ -280,12 +238,222 @@ export const BUDGET_LABEL = {
   art: "<Weapon> DMG Boost", mystic: "Mystic Skill DMG Boost",
 };
 
+// ---------- whole set: the build's 40-line plan, filled by the lines of all pieces ----------
+//
+// The plan says how many lines of each stat the set wants (build.budget), not which piece carries them:
+// 2 Power on the Greaves and 2 Affinity on the Bracers is as good as the other way round. So every line of
+// the set is assigned to one seat of the plan, picking the assignment with the highest total roll
+// (a max-weight matching, solved as a min-cost flow). A line left without a seat is a wrong line:
+// a stat the build doesn't use, or one the set already has enough of.
+
+// Special lines only roll on some slots, and a retune never gives them.
+const SPECIAL_SLOTS = { allMartial: ["disc", "pendant"], mystic: ["helmet", "chest"], boss: ["greaves", "bracers"] };
+const SLOT_NAMES = { disc: "Disc", pendant: "Pendant", helmet: "Helmet", chest: "Chestpiece", greaves: "Greaves", bracers: "Bracers" };
+const isSpecialSeat = (bucket) => bucket === "art" || bucket in SPECIAL_SLOTS;
+
+/** Can a piece in this slot carry a line for this plan seat? */
+function slotCanRoll(bucket, piece) {
+  if (bucket === "art") return piece.slot === "weapon";
+  if (SPECIAL_SLOTS[bucket]) return SPECIAL_SLOTS[bucket].includes(piece.slot);
+  return true;
+}
+
+/** Map token of a template cell to the plan seat it stands for. */
+function tokenBucket(token, build) {
+  const b = build.budget;
+  if (token === "minOtherPath") return "attr";
+  if (b[token]) return token;
+  if (["power", "agility", "momentum"].includes(token) && b.pam) return "pam";
+  if (b.attr && isAttr(token, build)) return "attr";
+  return token;
+}
+
+/** Plan seats a line can fill, with its weight in each: 1, or ALT_WEIGHT for a fallback the guide allows on this piece. */
+function lineSeats(key, piece, build, templates) {
+  const b = build.budget;
+  const out = new Map();
+  const put = (k, w) => { if (b[k] && w > (out.get(k) ?? 0)) out.set(k, w); };
+  if (!key) return out;
+  if (key.startsWith("art_")) {
+    if (piece.slot === "weapon" && key === `art_${piece.weapon}`) put("art", 1);
+    return out;
+  }
+  put(key, 1);
+  const attr = isAttr(key, build);
+  if (attr) put("attr", attr);
+  if (["power", "agility", "momentum"].includes(key)) put("pam", 1);
+  if (!DEFENSIVE.has(key) && !isAvoided(key, build)) put("flex", 1);
+  for (const t of templates) {
+    for (const [opts, alts] of t.lines) {
+      if (!alts.some((a) => tokenMatches(a, key, piece, build))) continue;
+      for (const o of opts) put(tokenBucket(o, build), ALT_WEIGHT);
+    }
+  }
+  return out;
+}
+
+/**
+ * Max-total assignment of items to seats. items: [Map(seat -> value)], caps: { seat: count }.
+ * Min-cost flow by successive shortest paths (Bellman-Ford queue); the graph has at most ~50 nodes.
+ * Returns the seat of each item, or null.
+ */
+export function assignSeats(items, caps) {
+  const seats = Object.keys(caps);
+  const n = items.length;
+  const S = 0;
+  const T = 1 + n + seats.length;
+  const g = Array.from({ length: T + 1 }, () => []);
+  const add = (u, v, cap, cost) => {
+    g[u].push({ v, cap, cost, rev: g[v].length });
+    g[v].push({ v: u, cap: 0, cost: -cost, rev: g[u].length - 1 });
+  };
+  items.forEach((opts, i) => {
+    add(S, 1 + i, 1, 0);
+    for (const [seat, value] of opts) {
+      const j = seats.indexOf(seat);
+      if (j >= 0 && value > 0) add(1 + i, 1 + n + j, 1, -value);
+    }
+  });
+  seats.forEach((seat, j) => add(1 + n + j, T, caps[seat], 0));
+  for (;;) {
+    const dist = new Array(T + 1).fill(Infinity);
+    const prev = new Array(T + 1).fill(null);
+    const inQueue = new Array(T + 1).fill(false);
+    dist[S] = 0;
+    const queue = [S];
+    while (queue.length) {
+      const u = queue.shift();
+      inQueue[u] = false;
+      g[u].forEach((e, k) => {
+        if (e.cap > 0 && dist[u] + e.cost < dist[e.v] - 1e-12) {
+          dist[e.v] = dist[u] + e.cost;
+          prev[e.v] = [u, k];
+          if (!inQueue[e.v]) { inQueue[e.v] = true; queue.push(e.v); }
+        }
+      });
+    }
+    if (!(dist[T] < -1e-12)) break; // no assignment left that adds value
+    for (let v = T; v !== S;) {
+      const [u, k] = prev[v];
+      const e = g[u][k];
+      e.cap -= 1;
+      g[v][e.rev].cap += 1;
+      v = u;
+    }
+  }
+  return items.map((_, i) => {
+    const e = g[1 + i].find((x) => x.v > n && x.v < T && x.cap === 0);
+    return e ? seats[e.v - 1 - n] : null;
+  });
+}
+
+/** Can this line of this piece still be retuned? (not relayed, not line 1, and the piece's one retune is free or on it) */
+function canRetune(piece, line, lines) {
+  if (piece.relayed || line.index === 0) return false;
+  const turned = lines.find((l) => l.turned);
+  return !turned || turned === line;
+}
+
+/**
+ * Fit the lines of `units` ([{ piece, templates, lines }]) into the plan.
+ * Returns { total (sum of weight x roll share over seated lines), lines: per unit, per line { seat, weight } }.
+ */
+function fitSet(units, build) {
+  const refs = [];
+  const items = [];
+  units.forEach((u, ui) => u.lines.forEach((l, li) => {
+    const share = rollShare(l, u.piece.tier);
+    const opts = new Map();
+    for (const [seat, w] of lineSeats(l.key, u.piece, build, u.templates)) {
+      // a line of the stat itself always takes a seat before a fallback, whatever the rolls (+1);
+      // then the higher roll; the small terms keep a line seated when its roll is unknown and, when a stat is
+      // over the plan, leave out the line that can still be retuned (the one the player can act on)
+      opts.set(seat, (w === 1 ? 1 : 0) + w * (share ?? 0) + w * 1e-3 + (canRetune(u.piece, l, u.lines) ? 0 : 1e-5));
+    }
+    refs.push({ ui, li, share, opts });
+    items.push(opts);
+  }));
+  const seatOf = assignSeats(items, build.budget);
+  const lines = units.map((u) => u.lines.map(() => ({ seat: null, weight: 0 })));
+  let total = 0;
+  refs.forEach((r, i) => {
+    const seat = seatOf[i];
+    if (!seat) return;
+    const weight = lineSeats(units[r.ui].lines[r.li].key, units[r.ui].piece, build, units[r.ui].templates).get(seat);
+    lines[r.ui][r.li] = { seat, weight };
+    total += weight * (r.share ?? 0);
+  });
+  return { total, lines };
+}
+
+/** Seats of the plan still empty once `fit` is placed. */
+function openSeats(fit, build) {
+  const open = { ...build.budget };
+  for (const per of fit.lines) for (const l of per) if (l.seat) open[l.seat] -= 1;
+  return open;
+}
+
+/** A stat key that fills this seat, for a made-up max-roll line. */
+function seatKey(seat, piece, build) {
+  if (seat === "art") return piece.slot === "weapon" ? `art_${piece.weapon}` : null;
+  if (seat === "pam") return ["power", "momentum", "agility"].find((k) => !isAvoided(k, build)) ?? "power";
+  if (seat === "attr") return `max_${build.path}`;
+  if (seat === "flex") return "maxPhys";
+  return STATS[seat] ? seat : null;
+}
+
+function seatLabel(seat, piece) {
+  if (seat === "art") return piece?.slot === "weapon" ? WEAPONS[piece.weapon].art : BUDGET_LABEL.art;
+  return BUDGET_LABEL[seat] ?? statLabel(seat);
+}
+
+/** A made-up line at the best roll this piece can reach (94% on relayed gear). */
+function maxLine(key, piece) {
+  return { key, value: capOf(key, piece.tier) * (piece.relayed ? RELAY_SHARE : 1), turned: false, index: -1 };
+}
+
+/**
+ * Best seat to add one made-up max-roll line to `unit` (special seats only if `special`), given the rest of the set.
+ * Returns { seat, total } or null.
+ */
+function bestAddition(units, ui, build, special) {
+  const u = units[ui];
+  let best = null;
+  for (const seat of Object.keys(build.budget)) {
+    if (!slotCanRoll(seat, u.piece) || (!special && isSpecialSeat(seat))) continue;
+    const key = seatKey(seat, u.piece, build);
+    if (!key || !capOf(key, u.piece.tier)) continue;
+    const trial = units.map((x, i) => (i === ui ? { ...x, lines: [...x.lines, maxLine(key, x.piece)] } : x));
+    const total = fitSet(trial, build).total;
+    // ties go to a special seat: only a few slots can fill it
+    if (!best || total > best.total + 1e-9 || (Math.abs(total - best.total) < 1e-9 && isSpecialSeat(seat) && !isSpecialSeat(best.seat))) {
+      best = { seat, total, units: trial };
+    }
+  }
+  return best;
+}
+
+// ---------- what to do with each piece ----------
+
+export const VERDICTS = {
+  keep: "Keep",
+  tune: "Tune",
+  temporary: "Temporary",
+  replace: "Replace",
+};
+
+const pct = (share) => `${Math.round((share ?? 0) * 100)}%`;
+const plural = (n, word) => `${n} ${word}${n > 1 ? "s" : ""}`;
+
 /**
  * Grade the whole gear set. `pieces` may hold fewer than 8 pieces.
- * Returns { overall (0..1), relayedBis, pieces[], budget[], wasted[], actions[], complete }
+ * Returns { overall (0..1), partial, relayedBis, pieces[], budget[], wasted[], verdicts[], open, complete }
+ *   pieces[]: per piece { fits, score, lines (seat, weight, verdict, reason), actions[], wanted[], attune }
+ *   verdicts[]: per piece { piece, score, tag (keep | tune | temporary | replace), gain (set %), notes[] },
+ *     Keep first, then the biggest gain.
  */
 export function gradeSet(pieces, build) {
-  // two weapons of the same type (Bolt's two spears) each take one template
+  // per piece: does it belong to the build, which template (Bolt's two spears take one each), 6th line
   const usedTemplates = new Set();
   const graded = pieces.map((p) => {
     const options = templatesFor(p, build).filter((t) => !usedTemplates.has(t));
@@ -293,30 +461,144 @@ export function gradeSet(pieces, build) {
     if (g.template) usedTemplates.add(g.template);
     return { piece: p, ...g };
   });
-  const fitting = graded.filter((g) => g.fits);
-  const overall = fitting.length ? fitting.reduce((s, g) => s + g.score, 0) / 8 : 0;
-  const partial = fitting.length ? fitting.reduce((s, g) => s + g.score, 0) / fitting.length : 0;
 
-  // line budget: what the set has vs what the build wants
-  // `have` counts lines (missing / overused)
-  const have = {};
-  const wasted = [];
+  const units = [];
   for (const g of graded) {
-    for (const l of g.piece.lines) {
-      const units = 1;
-      const bucket = budgetBucket(l.key, build);
-      if (bucket) {
-        have[bucket[0]] = (have[bucket[0]] ?? 0) + units * bucket[1];
-      } else if (DEFENSIVE.has(l.key) || isAvoided(l.key, build)) {
-        wasted.push({ key: l.key, label: statLabel(l.key), slot: g.piece, reason: DEFENSIVE.has(l.key) ? "defensive line, no damage" : "this build avoids it" });
-      } else if (build.budget.flex) {
-        have.flex = (have.flex ?? 0) + units;
-      } else {
-        wasted.push({ key: l.key, label: statLabel(l.key), slot: g.piece, reason: "not in this build's plan" });
-      }
+    if (!g.fits) continue;
+    const lines = g.piece.lines.slice(0, 5).map((l, i) => ({ ...l, index: l.origIndex ?? i })).filter((l) => l.key);
+    units.push({ g, piece: g.piece, templates: [g.template], lines });
+  }
+  const fit = fitSet(units, build);
+  const base = fit.total;
+  const open = openSeats(fit, build);
+
+  // lines: seated or not, and why
+  units.forEach((u, ui) => {
+    const g = u.g;
+    g.lines = u.lines.map((l, li) => {
+      const { seat, weight } = fit.lines[ui][li];
+      const share = rollShare(l, u.piece.tier);
+      let verdict;
+      let reason = "";
+      if (!seat) {
+        verdict = DEFENSIVE.has(l.key) ? "wasted" : "wrong";
+        const direct = [...lineSeats(l.key, u.piece, build, u.templates)].filter(([, w]) => w === 1).map(([seat]) => seat);
+        reason = DEFENSIVE.has(l.key) ? "defensive line, no damage"
+          : direct.length ? `the set already has the ${build.budget[direct[0]]} ${seatLabel(direct[0], u.piece)} lines the plan wants`
+          : isAvoided(l.key, build) ? "this build avoids it" : "not in this build's plan";
+      } else if (share == null) verdict = "unknown";
+      else if (l.value < typicalRoll(l.key, u.piece.tier)) verdict = "low";
+      else verdict = weight === 1 ? "good" : "ok";
+      return { ...l, seat, weight, share, verdict, reason, value01: seat ? weight * (share ?? 0) : 0 };
+    });
+    g.score = g.lines.reduce((s, l) => s + l.value01, 0) / 5;
+  });
+
+  // a special line the set misses goes to the weakest pieces that can roll it (one piece per missing line)
+  const needsOf = new Map();
+  for (const [seat, n] of Object.entries(open)) {
+    if (n <= 0 || !(seat in SPECIAL_SLOTS)) continue;
+    const who = units.filter((u) => slotCanRoll(seat, u.piece)).sort((a, b) => a.g.score - b.g.score).slice(0, n);
+    for (const u of who) {
+      (needsOf.get(u) ?? needsOf.set(u, []).get(u)).push(
+        `Set needs ${seatLabel(seat)} ×${n}: only ${SPECIAL_SLOTS[seat].map((x) => SLOT_NAMES[x]).join(" / ")} roll it, never from a retune. Look for a copy with it.`);
     }
   }
-  // always against the full 40-line plan, however many pieces are in
+
+  // what can be done with each piece, and how much the set gains (every gain is a fresh fit of the whole set)
+  const verdicts = [];
+  units.forEach((u, ui) => {
+    const g = u.g;
+    const wrong = g.lines.filter((l) => !l.seat);
+    const retunable = wrong.filter((l) => canRetune(u.piece, l, u.lines));
+    const actions = [];
+    const without = (ls) => units.map((x, i) => (i === ui ? { ...x, lines: x.lines.filter((l) => !ls.includes(l)) } : x));
+    const lineOf = (gl) => u.lines.find((l) => l.index === gl.index);
+
+    // retune one wrong line into the best seat a retune can give
+    if (retunable.length) {
+      const l = retunable[0];
+      const best = bestAddition(without([lineOf(l)]), ui, build, false);
+      if (best && best.total > base + 1e-6) {
+        actions.push({ kind: "retune", gain: best.total - base,
+          text: `Retune ${statLabel(l.key)} (line ${l.index + 1}) into ${seatLabel(best.seat, u.piece)}.` });
+      }
+    }
+    // lines not out yet
+    const missing = Math.max(0, 5 - u.lines.length);
+    if (missing) {
+      let trial = units;
+      for (let k = 0; k < missing; k++) trial = bestAddition(trial, ui, build, false)?.units ?? trial;
+      actions.push({ kind: "tune", gain: fitSet(trial, build).total - base, text: `Tune ${plural(missing, "more line")}.` });
+    }
+    // low rolls on seated lines: modulate (relayed) or relay a better copy
+    const low = g.lines.filter((l) => l.verdict === "low");
+    if (low.length) {
+      const raised = units.map((x, i) => (i === ui ? { ...x, lines: x.lines.map((l) =>
+        low.some((w) => w.index === l.index) ? { ...l, value: capOf(l.key, x.piece.tier) * RELAY_SHARE } : l) } : x));
+      actions.push({ kind: u.piece.relayed ? "modulate" : "lowroll", gain: fitSet(raised, build).total - base,
+        text: u.piece.relayed
+          ? `Modulate ${low.map((l) => `${statLabel(l.key)} (${pct(l.share)})`).join(", ")}.`
+          : `Low roll: ${low.map((l) => `${statLabel(l.key)} ${pct(l.share)}`).join(", ")}.` });
+    }
+    // wrong lines no retune can fix
+    const stuck = wrong.filter((l) => l !== retunable[0]);
+    if (stuck.length) {
+      const why = u.piece.relayed ? "relayed, can't retune"
+        : stuck.some((l) => l.index === 0) && !u.lines.find((l) => l.turned) ? "line 1 can't be retuned"
+        : u.lines.find((l) => l.turned) ? "retune already used" : "only one retune per piece";
+      actions.push({ kind: "stuck", count: stuck.length,
+        text: `${stuck.length > 1 ? "Wrong lines" : "Wrong line"}: ${stuck.map((l) => `${statLabel(l.key)} (${l.reason})`).join("; ")}. Can't fix it: ${why}.` });
+    }
+    // a better copy of this piece: the rest of the set stays, this slot gets the 5 best lines it can roll
+    let copy = without(u.lines);
+    for (let k = 0; k < 5; k++) copy = bestAddition(copy, ui, build, true)?.units ?? copy;
+    const copyGain = Math.max(0, fitSet(copy, build).total - base);
+    const needs = needsOf.get(u) ?? [];
+
+    const fixable = actions.filter((a) => ["retune", "tune", "modulate"].includes(a.kind));
+    let tag;
+    if (stuck.length >= 2) tag = "replace";
+    else if (fixable.length) tag = "tune";
+    else if (stuck.length || needs.length) tag = "temporary";
+    else tag = "keep";
+    const notes = actions.map((a) => a.text);
+    if (tag !== "keep" && tag !== "tune") notes.push(...needs);
+    if (tag === "keep" && !notes.length) notes.push("Every line fills a seat of your build's plan.");
+    const gainLines = tag === "tune" ? fixable.reduce((s, a) => s + a.gain, 0) : tag === "keep" ? 0 : copyGain;
+    g.actions = actions;
+    g.verdict = tag;
+    g.notes = notes;
+    g.wanted = Object.entries(open).filter(([seat, n]) => n > 0 && slotCanRoll(seat, u.piece))
+      .map(([seat, n]) => `${seatLabel(seat, u.piece)} ×${n}${isSpecialSeat(seat) ? " (drop only)" : ""}`);
+    verdicts.push({ piece: u.piece, score: g.score, tag, gain: Math.max(0, gainLines) / 40, notes });
+  });
+  for (const g of graded) {
+    if (g.fits) continue;
+    g.actions = [];
+    g.wanted = [];
+    g.notes = [g.reason];
+    verdicts.push({ piece: g.piece, score: 0, tag: "replace", gain: 0, notes: [g.reason] });
+  }
+  verdicts.sort((a, b) => (b.tag === "keep") - (a.tag === "keep") || b.gain - a.gain || b.score - a.score);
+
+  const overall = base / 40;
+  const fitting = graded.filter((g) => g.fits);
+  const partial = fitting.length ? fitting.reduce((s, g) => s + g.score, 0) / fitting.length : 0;
+
+  // line counts per stat against the plan (the stats table): raw counts, so a surplus shows as "over"
+  const have = {};
+  for (const g of graded) {
+    for (const l of g.piece.lines) {
+      if (!l.key) continue;
+      const bucket = budgetBucket(l.key, build);
+      if (bucket) have[bucket[0]] = (have[bucket[0]] ?? 0) + bucket[1];
+      else if (build.budget.flex && !DEFENSIVE.has(l.key) && !isAvoided(l.key, build)) have.flex = (have.flex ?? 0) + 1;
+    }
+  }
+  // wasted: the lines the whole-set fit left without a seat
+  const wasted = units.flatMap((u) => u.g.lines.filter((l) => !l.seat)
+    .map((l) => ({ key: l.key, label: statLabel(l.key), slot: u.piece, reason: l.reason })));
   const budget = Object.entries(build.budget).map(([key, want]) => {
     const got = have[key] ?? 0;
     const diff = got - want;
@@ -324,21 +606,8 @@ export function gradeSet(pieces, build) {
     return { key, label: BUDGET_LABEL[key] ?? statLabel(key), want, got, diff, status };
   });
 
-  const actions = graded
-    .filter((g) => g.fits)
-    .flatMap((g) => g.actions.map((a) => ({ ...a, piece: g.piece, setGain: a.gain / 8 })))
-    .sort((a, b) => b.setGain - a.setGain);
-
   return {
     overall, partial, relayedBis: RELAY_SHARE, complete: pieces.length >= 8,
-    pieces: graded, budget, wasted, actions,
-    verdicts: verdictOrder(graded),
+    pieces: graded, budget, wasted, verdicts, open,
   };
-}
-
-/** Every piece's verdict: Keep first (best piece first), then the rest by how much the set gains. */
-function verdictOrder(graded) {
-  const rows = graded.map((g) => ({ piece: g.piece, score: g.score, ...pieceVerdict(g) }));
-  return rows.sort((a, b) =>
-    (b.tag === "keep") - (a.tag === "keep") || b.gain - a.gain || b.score - a.score);
 }

@@ -1,6 +1,6 @@
 import { BUILDS } from "./data/builds.js";
 import { STATS, WEAPONS, TIERS, DEFAULT_TIER, ATTUNE_KEYS, capOf, typicalRoll, pathLabel, RELAY_SHARE } from "./data/stats.js";
-import { gradeSet, cellLabel, statLabel, VERDICTS } from "./score.js";
+import { gradeSet, statLabel, VERDICTS } from "./score.js";
 import { toPiece } from "./parse.js";
 
 const SLOT_ORDER = ["w1", "w2", "disc", "pendant", "helmet", "chest", "greaves", "bracers"];
@@ -10,7 +10,7 @@ const STORE = "wwm-gear-v1";
 const MARK = { good: "✓", ok: "~", low: "↓", wrong: "✗", wasted: "✗", unknown: "?" };
 const MARK_TITLE = {
   good: "Right stat, good roll", ok: "Acceptable fallback stat", low: "Right stat, low roll",
-  wrong: "Wrong stat for this build", wasted: "Defensive line: no damage", unknown: "Value unknown",
+  wrong: "Wrong line", wasted: "Defensive line: no damage", unknown: "Value unknown",
 };
 const MAIN_KEYS = Object.keys(STATS).filter((k) => !ATTUNE_KEYS.includes(k));
 
@@ -412,7 +412,7 @@ function renderSlots(result) {
       const cap = line.key ? capOf(line.key, piece.tier) : null;
       const title = [line.turned ? "[Turn] retuned line" : "", i === 0 ? "Line 1 (initial, can't be retuned)" : "",
         cap ? `Tier ${piece.tier}: typical ${typical}, max ${cap}${STATS[line.key]?.pct ? "%" : ""}` : "",
-        gl && line.key ? `${MARK_TITLE[gl.verdict]}${gl.share != null ? ` (${Math.round(gl.share * 100)}% of max)` : ""}` : ""]
+        gl && line.key ? `${MARK_TITLE[gl.verdict]}${gl.share != null ? ` (${Math.round(gl.share * 100)}% of max)` : ""}${gl.reason ? `: ${gl.reason}` : ""}` : ""]
         .filter(Boolean).join(" · ");
       const mark = el("span", {
         class: `mark-v v-${gl?.verdict ?? "unknown"}`, title, text: line.key ? MARK[gl?.verdict ?? "unknown"] : "",
@@ -438,11 +438,11 @@ function renderSlots(result) {
     body.append(attuneRow(piece, g));
 
     if (g?.fits) {
-      if (g.openCells.length) {
-        body.append(el("p", { class: "wanted", text: `Wanted here: ${g.openCells.map((c) => cellLabel(c.cell, piece)).join("; ")}` }));
+      if (g.wanted.length && g.verdict !== "keep") {
+        body.append(el("p", { class: "wanted", text: `Set still needs (this slot can roll): ${g.wanted.join(", ")}` }));
       }
-      if (g.actions.length) {
-        body.append(el("ul", { class: "slot-actions" }, g.actions.map((a) => el("li", { text: a.text }))));
+      if (g.notes.length && g.verdict !== "keep") {
+        body.append(el("ul", { class: "slot-actions" }, g.notes.map((t) => el("li", { text: t }))));
       }
     }
     body.append(el("div", { class: "slot-foot" }, el("button", {

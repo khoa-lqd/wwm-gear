@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { BUILDS } from "../public/js/data/builds.js";
 import { capOf, typicalRoll } from "../public/js/data/stats.js";
-import { gradePiece, gradeSet, rollShare, pieceVerdict } from "../public/js/score.js";
+import { gradePiece, gradeSet, rollShare, assignSeats } from "../public/js/score.js";
 import { toPiece, resolveStat } from "../public/js/parse.js";
 
 const build = (id) => BUILDS.find((b) => b.id === id);
@@ -157,45 +157,77 @@ test("a model reading becomes a piece", () => {
   assert.equal(piece.attune.key, "physPen");
 });
 
-test("each piece gets a Keep, Tune, Temporary or Replace verdict", () => {
+// A real Bellstrike Splendor (Max) set, Tier 100: 9 Power lines, 6 Affinity, no Vs. Boss.
+const L = (key, value, turned = false) => ({ key, value, turned });
+function splendorSet() {
+  return [
+    { slot: "weapon", weapon: "spear", tier: 100, lines: [L("maxPhys", 86.1), L("maxVoid", 50.1), L("affinity", 4.8), L("momentum", 57.4, true), L("power", 56.2)] },
+    { slot: "weapon", weapon: "sword", tier: 100, lines: [L("momentum", 56), L("maxPhys", 90.6, true), L("power", 57.4), L("maxVoid", 51.4), L("art_sword", 7.4)] },
+    { slot: "disc", tier: 100, lines: [L("maxPhys", 76.8), L("maxPhys", 87.4), L("allMartial", 3.6), L("minPhys", 82.3), L("power", 57.4, true)] },
+    { slot: "pendant", tier: 100, relayed: true, lines: [L("maxPhys", 85.2), L("momentum", 54), L("affinity", 4.9), L("maxPhys", 85.2), L("max_bellstrike", 48.3)] },
+    { slot: "helmet", tier: 100, lines: [L("affinity", 4.4), L("mystic", 11.4), L("maxPhys", 83.2), L("power", 57.4, true), L("momentum", 57.2)] },
+    { slot: "chest", tier: 100, lines: [L("affinity", 5), L("affinity", 5.1), L("power", 57.1), L("maxPhys", 85.3), L("momentum", 54)] },
+    { slot: "greaves", tier: 100, lines: [L("power", 46.2), L("momentum", 55.9), L("power", 57.4, true), L("affinity", 4.9), L("max_bellstrike", 47.4)] },
+    { slot: "bracers", tier: 100, lines: [L("power", 44.2), L("power", 52.7), L("maxPhys", 90.6, true), L("max_bellstrike", 51.3)] },
+  ];
+}
+const pieceOf = (r, slot) => r.pieces.find((g) => g.piece.slot === slot);
+const verdictOf = (r, slot) => r.verdicts.find((v) => v.piece.slot === slot);
+
+test("assignSeats picks the assignment with the highest total", () => {
+  const items = [new Map([["a", 1], ["b", 0.9]]), new Map([["a", 0.8]])];
+  assert.deepEqual(assignSeats(items, { a: 1, b: 1 }), ["b", "a"]); // 0.9 + 0.8 beats 1 + nothing
+  assert.deepEqual(assignSeats([new Map([["a", 1]]), new Map([["a", 0.5]])], { a: 1 }), ["a", null]);
+});
+
+test("the set is graded as a whole: a stat the set still lacks is never a wrong line", () => {
+  const r = gradeSet(splendorSet(), build("bellstrike-splendor-max"));
+  // the set has 9 of the 10 Power lines it wants, so both Greaves Power lines count
+  assert.ok(pieceOf(r, "greaves").lines.filter((l) => l.key === "power").every((l) => l.seat === "power"));
+  // a real Power line takes its seat before a fallback line with a higher roll
+  assert.ok(pieceOf(r, "bracers").lines.filter((l) => l.key === "power").every((l) => l.seat === "power"));
+  // 6 Affinity for 5 seats: exactly one is left out, and it says why
+  const aff = r.pieces.flatMap((g) => g.lines).filter((l) => l.key === "affinity");
+  assert.equal(aff.filter((l) => !l.seat).length, 1);
+  assert.match(aff.find((l) => !l.seat).reason, /already has the 5 Affinity Rate/);
+});
+
+test("where a stat sits doesn't matter, only the set's totals", () => {
   const b = build("bellstrike-splendor-max");
-  const line = (key, value, turned = false) => ({ key, value, turned });
-  const verdict = (piece) => pieceVerdict({ piece, ...gradePiece(piece, b) });
-  const chest = { slot: "chest", tier: 100, lines: [
-    line("affinity", 5), line("affinity", 5.1), line("power", 57.1), line("maxPhys", 85.3), line("momentum", 54)] };
-  assert.equal(verdict(chest).tag, "keep");
-  assert.equal(verdict(chest).gain, 0);
+  const a = splendorSet();
+  const swapped = splendorSet();
+  const g = swapped.find((p) => p.slot === "greaves");
+  const c = swapped.find((p) => p.slot === "chest");
+  [g.lines[3], c.lines[2]] = [c.lines[2], g.lines[3]]; // Greaves Affinity <-> Chestpiece Power, neither retuned
+  assert.ok(Math.abs(gradeSet(a, b).overall - gradeSet(swapped, b).overall) < 1e-9);
+});
 
-  // a wrong line that can still be retuned
-  const helmTune = { slot: "helmet", tier: 100, lines: [
-    line("affinity", 5), line("crit", 10), line("maxPhys", 85), line("power", 57), line("momentum", 57)] };
-  assert.equal(verdict(helmTune).tag, "tune");
-
-  // one wrong line, retune already spent elsewhere
-  const helmTemp = { ...helmTune, lines: helmTune.lines.map((l, i) => (i === 3 ? { ...l, turned: true } : l)) };
-  const t = verdict(helmTemp);
-  assert.equal(t.tag, "temporary");
-  assert.match(t.notes.join(" "), /Critical Rate.*retune already used/);
-
-  // two wrong lines that can't be retuned
-  const greaves = { slot: "greaves", tier: 100, lines: [
-    line("power", 46.2), line("momentum", 55.9), line("power", 57.4, true), line("affinity", 4.9), line("max_bellstrike", 47.4)] };
-  assert.equal(verdict(greaves).tag, "replace");
-
+test("each piece gets a Keep, Tune, Temporary or Replace verdict", () => {
+  const r = gradeSet(splendorSet(), build("bellstrike-splendor-max"));
+  assert.equal(verdictOf(r, "chest").tag, "keep");
+  assert.equal(verdictOf(r, "chest").gain, 0);
+  assert.equal(verdictOf(r, "bracers").tag, "tune"); // a line not out yet
+  assert.equal(verdictOf(r, "helmet").tag, "replace"); // surplus Affinity + Mystic, retune spent
+  const greaves = verdictOf(r, "greaves");
+  assert.equal(greaves.tag, "temporary");
+  assert.match(greaves.notes.join(" "), /Vs\. Boss Units ×2: only Greaves \/ Bracers/);
+  // a wrong line that can still be retuned: Tune, into a stat the set lacks
+  const free = splendorSet();
+  free.find((p) => p.slot === "disc").lines[4].turned = false;
+  const v = verdictOf(gradeSet(free, build("bellstrike-splendor-max")), "disc");
+  assert.equal(v.tag, "tune");
+  assert.match(v.notes[0], /Retune Min Physical Attack \(line 4\) into/);
   // a weapon the build doesn't use
-  assert.equal(verdict({ slot: "weapon", weapon: "fan", tier: 100, lines: [line("maxPhys", 90)] }).tag, "replace");
+  const fan = gradeSet([{ slot: "weapon", weapon: "fan", tier: 100, lines: [L("maxPhys", 90)] }], build("bellstrike-splendor-max"));
+  assert.equal(fan.verdicts[0].tag, "replace");
 });
 
 test("verdicts list Keep pieces first, then the biggest gain", () => {
-  const b = build("bellstrike-splendor-max");
-  const keep = { slot: "chest", tier: 100, lines: [
-    { key: "affinity", value: 5 }, { key: "affinity", value: 5.1 }, { key: "power", value: 57.1 },
-    { key: "maxPhys", value: 85.3 }, { key: "momentum", value: 54 }] };
-  const small = { slot: "helmet", tier: 100, lines: keep.lines.slice(0, 4) };
-  const big = { slot: "greaves", tier: 100, lines: [{ key: "power", value: 57 }] };
-  const r = gradeSet([big, small, keep], b);
-  assert.deepEqual(r.verdicts.map((v) => v.piece.slot), ["chest", "greaves", "helmet"]);
-  assert.ok(r.verdicts[1].gain > r.verdicts[2].gain);
+  const r = gradeSet(splendorSet(), build("bellstrike-splendor-max"));
+  const tags = r.verdicts.map((v) => v.tag);
+  assert.ok(tags.lastIndexOf("keep") < tags.findIndex((t) => t !== "keep"));
+  const rest = r.verdicts.filter((v) => v.tag !== "keep");
+  for (let i = 1; i < rest.length; i++) assert.ok(rest[i - 1].gain >= rest[i].gain);
 });
 
 test("typical roll is the middle of the 50-100% range", () => {
