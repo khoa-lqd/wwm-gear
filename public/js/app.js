@@ -23,7 +23,7 @@ function learnName(raw, key) {
 const MARK = { good: "✓", ok: "~", low: "↓", wrong: "✗", wasted: "✗", unknown: "?" };
 const MARK_TITLE = {
   good: "Right stat, good roll", ok: "Acceptable fallback stat", low: "Right stat, low roll",
-  wrong: "Wrong line", wasted: "Defensive line: no damage", unknown: "Value unknown",
+  wrong: "Wrong line", wasted: "No PvE damage", unknown: "Value unknown",
 };
 const MAIN_KEYS = Object.keys(STATS).filter((k) => !ATTUNE_KEYS.includes(k));
 

@@ -258,3 +258,14 @@ test("a line the reader can't name stays in its place, and a learned name is use
   assert.equal(again.piece.lines[0].key, "boss");
   assert.equal(again.piece.lines[0].turned, true);
 });
+
+test("Boost Vs. Player Units is read as the PvP line, not the boss line, and has no PvE value", () => {
+  assert.equal(resolveStat("Boost Vs. Player Units"), "vsPlayer");
+  assert.equal(resolveStat("Combat Boost Against Boss Units"), "boss");
+  const set = splendorSet();
+  set[7] = { slot: "bracers", tier: 100, lines: [L("power", 55.8), L("vsPlayer", 3.8), L("affinity", 5.2), L("maxPhys", 90.6, true), L("power", 57.4)] };
+  const line = pieceOf(gradeSet(set, build("bellstrike-splendor-max")), "bracers").lines.find((l) => l.key === "vsPlayer");
+  assert.equal(line.seat, null);
+  assert.equal(line.verdict, "wasted");
+  assert.match(line.reason, /PvP/);
+});

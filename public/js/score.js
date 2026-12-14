@@ -7,7 +7,8 @@
 import { STATS, capOf, typicalRoll, RELAY_SHARE, WEAPONS, norm } from "./data/stats.js";
 
 export const ALT_WEIGHT = 0.85; // a fallback line ("or …" in the guide) is worth 85% of a preferred one
-const DEFENSIVE = new Set(["body", "defense", "maxHp", "physDef"]);
+// lines with no PvE damage: defensive stats, and the PvP line (Boost Vs. Player Units)
+const DEFENSIVE = new Set(["body", "defense", "maxHp", "physDef", "vsPlayer"]);
 
 /** Share of the tier's maximum this line rolled (0..1), or null when the max is unknown. */
 export function rollShare(line, tier) {
@@ -483,7 +484,8 @@ export function gradeSet(pieces, build) {
       if (!seat) {
         verdict = DEFENSIVE.has(l.key) ? "wasted" : "wrong";
         const direct = [...lineSeats(l.key, u.piece, build, u.templates)].filter(([, w]) => w === 1).map(([seat]) => seat);
-        reason = DEFENSIVE.has(l.key) ? "defensive line, no damage"
+        reason = l.key === "vsPlayer" ? "PvP line, no damage against monsters or bosses"
+          : DEFENSIVE.has(l.key) ? "defensive line, no damage"
           : direct.length ? `the set already has the ${build.budget[direct[0]]} ${seatLabel(direct[0], u.piece)} lines the plan wants`
           : isAvoided(l.key, build) ? "this build avoids it" : "not in this build's plan";
       } else if (share == null) verdict = "unknown";

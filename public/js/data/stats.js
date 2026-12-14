@@ -74,6 +74,9 @@ def("mystic", "All Mystic Skill DMG Boost", "mystic", true,
 def("boss", "DMG Boost Vs. Boss Units", "boss", true,
   ["DMG Boost vs Boss Units", "Combat Boost Against Boss Units", "vs Boss DMG", "Boss DMG Boost",
     "DMG Bonus vs Boss Units", "Boss DMG Bonus", "DMG Boost Against Boss Units", "DMG Boost Against Bosses"]);
+// PvP: a separate stat from the boss line (its own gear ID in the datamined tables), no value in PvE
+def("vsPlayer", "Boost Vs. Player Units", "boss", true,
+  ["DMG Boost Vs. Player Units", "Combat Boost Against Player Units", "DMG Boost vs Player Units"]);
 def("maxHp", "Max HP", "maxHp", false);
 def("physDef", "Physical Defense", "physDef", false);
 // 6th line (attunement)
