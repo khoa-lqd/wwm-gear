@@ -4,7 +4,7 @@
 //   slot: weapon | disc | pendant | helmet | chest | greaves | bracers; weapon: a WEAPONS key when slot = weapon.
 // A build comes from data/builds.js.
 
-import { STATS, capOf, typicalRoll, RELAY_SHARE, WEAPONS, norm, PANEL_CAPS } from "./data/stats.js";
+import { STATS, capOf, typicalRoll, RELAY_SHARE, WEAPONS, norm, PANEL_CAPS, PATHS } from "./data/stats.js";
 
 export const ALT_WEIGHT = 0.85; // a fallback line ("or …" in the guide) is worth 85% of a preferred one
 // lines with no PvE damage: defensive stats, and the PvP line (Boost Vs. Player Units)
@@ -380,6 +380,36 @@ export function retuneOptions(piece, lines, index, build) {
     && !EXCLUSIVE_GROUPS.some((inGroup) => inGroup(k) && others.some(inGroup)));
 }
 
+/**
+ * Stats a brand-new line (Tune) can roll on this piece, at random: the slot's whole pool, not the 6-option retune pool.
+ * From greydust/where-builds-meet data/gear.json (additionalAffixes + universalAdditionalAffixes, checked 2026-12-21).
+ * Weapons roll Formless, never a path attack (that is relay-only); every slot can also roll the 4 defensive lines.
+ */
+export function tunePool(piece) {
+  const common = ["power", "agility", "momentum", "minPhys", "maxPhys", "precision", "crit", "affinity"];
+  const defensive = ["maxHp", "physDef", "body", "defense"];
+  if (piece.slot === "weapon") {
+    return [...common, "minVoid", "maxVoid", ...(STATS[`art_${piece.weapon}`] ? [`art_${piece.weapon}`] : []), ...defensive];
+  }
+  const attrs = PATHS.flatMap((p) => [`min_${p}`, `max_${p}`]);
+  const special = { disc: ["allMartial"], pendant: ["allMartial"], helmet: ["mystic"], chest: ["mystic"],
+    greaves: ["boss", "vsPlayer"], bracers: ["boss", "vsPlayer"] }[piece.slot] ?? [];
+  return [...common, ...attrs, ...special, ...defensive];
+}
+
+/**
+ * Can `key` join these lines as one of lines 2-5? Lines 2-5 never repeat a stat and hold one line per exclusive group;
+ * line 1 (index 0) may repeat one of them. Made-up lines (index -1) count as lines 2-5, except that a made-up set
+ * with no line 1 lets one of them stand in for it.
+ */
+export function canAddLine(lines, key) {
+  const hasFirst = lines.some((l) => l.index === 0);
+  const rest = lines.filter((l) => l.index !== 0 && l.key);
+  const room = hasFirst ? 0 : 1;
+  if (rest.filter((l) => l.key === key).length > room) return false;
+  return EXCLUSIVE_GROUPS.every((inGroup) => !inGroup(key) || rest.filter((l) => inGroup(l.key)).length <= room);
+}
+
 /** Can this line of this piece still be retuned? (not relayed, not line 1, and the piece's one retune is free or on it) */
 function canRetune(piece, line, lines) {
   if (piece.relayed || line.index === 0) return false;
@@ -455,7 +485,7 @@ function bestAddition(units, ui, build, special) {
   for (const seat of Object.keys(build.budget)) {
     if (!slotCanRoll(seat, u.piece) || (!special && isSpecialSeat(seat))) continue;
     const key = seatKey(seat, u.piece, build);
-    if (!key || !capOf(key, u.piece.tier)) continue;
+    if (!key || !capOf(key, u.piece.tier) || !canAddLine(u.lines, key)) continue;
     const trial = units.map((x, i) => (i === ui ? { ...x, lines: [...x.lines, maxLine(key, x.piece)] } : x));
     const total = fitSet(trial, build).total;
     // ties go to a special seat: only a few slots can fill it
@@ -474,6 +504,9 @@ export const VERDICTS = {
   temporary: "Temporary",
   replace: "Replace",
 };
+
+// a relay that adds less than this (in plan seats; 0.4 = +1% of the set) is reported, not recommended
+const RELAY_MIN_GAIN = 0.4;
 
 const pct = (share) => `${Math.round((share ?? 0) * 100)}%`;
 const plural = (n, word) => `${n} ${word}${n > 1 ? "s" : ""}`;
@@ -541,6 +574,7 @@ export function gradeSet(pieces, build) {
 
   // what can be done with each piece, and how much the set gains (every gain is a fresh fit of the whole set)
   const verdicts = [];
+  const setTier = Math.max(...units.map((u) => u.piece.tier ?? 0));
   units.forEach((u, ui) => {
     const g = u.g;
     const wrong = g.lines.filter((l) => !l.seat);
@@ -567,9 +601,32 @@ export function gradeSet(pieces, build) {
     // lines not out yet
     const missing = Math.max(0, 5 - u.lines.length);
     if (missing) {
+      // each new line is random from the slot's pool: list the stats that help, the best case and the average
       let trial = units;
-      for (let k = 0; k < missing; k++) trial = bestAddition(trial, ui, build, false)?.units ?? trial;
-      actions.push({ kind: "tune", gain: fitSet(trial, build).total - base, text: `Tune ${plural(missing, "more line")}.` });
+      let cur = base;
+      let avg = 0;
+      let first = null;
+      for (let k = 0; k < missing; k++) {
+        const lines = trial[ui].lines;
+        const outcomes = tunePool(u.piece).filter((key) => capOf(key, u.piece.tier) && canAddLine(lines, key)).map((key) => {
+          const add = (value) => trial.map((x, i) => (i === ui ? { ...x, lines: [...x.lines, { key, value, turned: false, index: -1 }] } : x));
+          const best = add(capOf(key, u.piece.tier));
+          return { key, best, top: fitSet(best, build).total, typical: fitSet(add(typicalRoll(key, u.piece.tier)), build).total };
+        });
+        if (!outcomes.length) break;
+        avg += outcomes.reduce((sum, o) => sum + o.typical - cur, 0) / outcomes.length;
+        const pick = outcomes.reduce((a, b) => (b.top > a.top ? b : a));
+        if (!first) first = outcomes;
+        trial = pick.best;
+        cur = pick.top;
+      }
+      const helps = (first ?? []).filter((o) => o.top > base + 1e-6).sort((a, b) => b.top - a.top);
+      const setPct = (seats) => `${((Math.max(0, seats) / 40) * 100).toFixed(1)}%`;
+      actions.push({ kind: "tune", gain: cur - base,
+        text: `Tune ${plural(missing, "more line")}: each is random from ${first?.length ?? 0} stats`
+          + (helps.length ? `; ${helps.length} help this set (${helps.map((o) => statLabel(o.key, u.piece)).join(", ")}).`
+            + ` Best case +${setPct(cur - base)}, ${avg / 40 < 0.0005 ? "under +0.1%" : `about +${setPct(avg)}`} on average.`
+            : ", none of which helps this set.") });
     }
     // low rolls on seated lines: modulate (relayed) or relay a better copy
     const low = g.lines.filter((l) => l.verdict === "low");
@@ -591,13 +648,43 @@ export function gradeSet(pieces, build) {
       actions.push({ kind: "stuck", count: stuck.length,
         text: `${stuck.length > 1 ? "Wrong lines" : "Wrong line"}: ${stuck.map((l) => `${statLabel(l.key)} (${l.reason})`).join("; ")}. Can't fix it: ${why}.` });
     }
+    // relay: same lines, every one modulated to 94% of the set's top tier (greydust's relay preview).
+    // A relayed piece can't be tuned or retuned any more, so retune first when that helps.
+    if (!u.piece.relayed && !missing && u.lines.length) {
+      const tier = setTier;
+      const relay = (lines) => units.map((x, i) => (i === ui ? { ...x, piece: { ...x.piece, relayed: true, tier },
+        lines: lines.map((l) => (l.key && capOf(l.key, tier) ? { ...l, value: capOf(l.key, tier) * RELAY_SHARE } : l)) } : x));
+      const now = fitSet(relay(u.lines), build).total;
+      const after = retuned ? fitSet(relay(u.lines.map((l) => (l.index === retuned.line.index
+        ? { ...l, key: retuned.key, value: capOf(retuned.key, u.piece.tier), turned: true } : l))), build).total : -Infinity;
+      const ref = retuned ? retuned.total : base; // relay gain on top of the retune, if any
+      const total = retuned ? after : now;
+      const gain = total - ref;
+      const moved = u.lines.filter((l) => l.key && capOf(l.key, tier) && Number.isFinite(l.value)
+        && Math.abs(capOf(l.key, tier) * RELAY_SHARE - l.value) >= 0.05);
+      const show = (l) => `${statLabel(l.key, u.piece)} ${l.value}→${+(capOf(l.key, tier) * RELAY_SHARE).toFixed(1)}`;
+      const up = moved.filter((l) => l.value < capOf(l.key, tier) * RELAY_SHARE);
+      const down = moved.filter((l) => l.value > capOf(l.key, tier) * RELAY_SHARE);
+      const change = [up.length && `raises ${up.map(show).join(", ")}`, down.length && `lowers ${down.map(show).join(", ")}`]
+        .filter(Boolean).join("; ");
+      const where = tier > u.piece.tier ? ` to Tier ${tier}` : "";
+      if (gain >= RELAY_MIN_GAIN) {
+        actions.push({ kind: "relay", gain,
+          text: `${retuned ? "After the retune, relay" : "Relay"}${where} and modulate every line to 94% (${change}).`
+            + " A relayed piece can't be tuned or retuned any more." });
+      } else {
+        actions.push({ kind: "norelay", gain: 0,
+          text: gain > 1e-6 ? `Relay${where}: little gain (+${((gain / 40) * 100).toFixed(1)}% after modulating every line to 94%).`
+            : `Don't relay${where}: ${down.length ? `${plural(down.length, "line")} already roll${down.length > 1 ? "" : "s"} above 94% and relaying lowers ${down.length > 1 ? "them" : "it"}` : "it doesn't help this set"}.` });
+      }
+    }
     // a better copy of this piece: the rest of the set stays, this slot gets the 5 best lines it can roll
     let copy = without(u.lines);
     for (let k = 0; k < 5; k++) copy = bestAddition(copy, ui, build, true)?.units ?? copy;
     const copyGain = Math.max(0, fitSet(copy, build).total - base);
     const needs = needsOf.get(u) ?? [];
 
-    const fixable = actions.filter((a) => ["retune", "tune", "modulate"].includes(a.kind));
+    const fixable = actions.filter((a) => ["retune", "tune", "modulate", "relay"].includes(a.kind));
     let tag;
     if (stuck.length >= 2) tag = "replace";
     else if (fixable.length) tag = "tune";
@@ -605,7 +692,7 @@ export function gradeSet(pieces, build) {
     else tag = "keep";
     const notes = actions.map((a) => a.text);
     if (tag !== "keep" && tag !== "tune") notes.push(...needs);
-    if (tag === "keep" && !notes.length) notes.push("Every line fills a seat of your build's plan.");
+    if (tag === "keep" && !actions.some((a) => a.kind !== "norelay")) notes.unshift("Every line fills a seat of your build's plan.");
     const gainLines = tag === "tune" ? fixable.reduce((s, a) => s + a.gain, 0) : tag === "keep" ? 0 : copyGain;
     g.actions = actions;
     g.verdict = tag;

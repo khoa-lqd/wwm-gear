@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { BUILDS } from "../public/js/data/builds.js";
 import { capOf, typicalRoll } from "../public/js/data/stats.js";
-import { gradePiece, gradeSet, rollShare, assignSeats, retuneOptions } from "../public/js/score.js";
+import { gradePiece, gradeSet, rollShare, assignSeats, retuneOptions, tunePool, canAddLine } from "../public/js/score.js";
 import { toPiece, resolveStat, lineText } from "../public/js/parse.js";
 
 const build = (id) => BUILDS.find((b) => b.id === id);
@@ -295,4 +295,41 @@ test("a retune only offers what the game allows: the path's pool, no repeat of l
   set[7] = bracers;
   const v = gradeSet(set, b).verdicts.find((x) => x.piece.slot === "bracers");
   assert.ok(!/into Max Physical Attack/.test(v.notes.join(" ")), v.notes.join(" "));
+});
+
+test("a new line (Tune) is random from the slot's whole pool, never repeating lines 2-5", () => {
+  const b = build("bellstrike-splendor-max");
+  assert.equal(tunePool({ slot: "bracers" }).length, 22); // 8 common + 8 path attacks + Boss/Player + 4 defensive
+  assert.ok(!tunePool({ slot: "weapon", weapon: "spear" }).includes("max_bellstrike")); // relay-only on weapons
+  assert.ok(tunePool({ slot: "weapon", weapon: "spear" }).includes("art_spear"));
+  const lines = [L("power", 45), L("crit", 9.7), L("maxPhys", 88.7)].map((l, i) => ({ ...l, index: i }));
+  assert.ok(canAddLine(lines, "power")); // line 1 may repeat
+  assert.ok(!canAddLine(lines, "maxPhys"));
+  assert.ok(!canAddLine([...lines, { key: "boss", index: 3 }], "vsPlayer"));
+
+  const set = splendorSet();
+  set[7] = { slot: "bracers", tier: 100, lines: [L("power", 45), L("crit", 9.7), L("maxPhys", 88.7)] };
+  const v = gradeSet(set, b).verdicts.find((x) => x.piece.slot === "bracers");
+  const note = v.notes.find((n) => n.startsWith("Tune 2 more lines"));
+  assert.ok(note && /random from 20 stats/.test(note) && /Best case \+[\d.]+%, (about|under) \+[\d.]+% on average/.test(note), note);
+});
+
+test("relay: modulating every line to 94% helps an old-tier piece, not one that already rolls above 94%", () => {
+  const b = build("bellstrike-splendor-max");
+  const set = splendorSet();
+  // a chest with the right lines, all rolled low (about 60% of max)
+  set[5] = { slot: "chest", tier: 100, lines: [L("affinity", 3.1), L("power", 34.5), L("maxPhys", 54.4), L("momentum", 34.5), L("affinity", 3.1)] };
+  const r = gradeSet(set, b);
+  const chest = r.verdicts.find((x) => x.piece.slot === "chest");
+  assert.ok(chest.notes.some((n) => /^(Relay|After the retune, relay) and modulate every line to 94% \(raises /.test(n)), chest.notes.join(" | "));
+  assert.equal(chest.tag, "tune");
+  // max rolls already: relaying only lowers them
+  const set2 = splendorSet();
+  set2[5] = { slot: "chest", tier: 100, lines: [L("affinity", 5.2), L("power", 57.4), L("maxPhys", 90.6), L("momentum", 57.4), L("crit", 10.4)] };
+  const chest2 = gradeSet(set2, b).verdicts.find((x) => x.piece.slot === "chest");
+  assert.ok(chest2.notes.some((n) => /^Don't relay: 5 lines already roll above 94%/.test(n)), chest2.notes.join(" | "));
+  // relayed gear gets no relay advice
+  const set3 = splendorSet();
+  set3[5] = { ...set3[5], relayed: true };
+  assert.ok(!gradeSet(set3, b).verdicts.find((x) => x.piece.slot === "chest").notes.some((n) => /relay/i.test(n)));
 });
