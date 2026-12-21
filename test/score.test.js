@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { BUILDS } from "../public/js/data/builds.js";
 import { capOf, typicalRoll } from "../public/js/data/stats.js";
-import { gradePiece, gradeSet, rollShare, assignSeats } from "../public/js/score.js";
+import { gradePiece, gradeSet, rollShare, assignSeats, retuneOptions } from "../public/js/score.js";
 import { toPiece, resolveStat, lineText } from "../public/js/parse.js";
 
 const build = (id) => BUILDS.find((b) => b.id === id);
@@ -276,4 +276,23 @@ test("capped rate stats report their panel cap and the % the gear gives", () => 
   assert.equal(aff.cap, 40);
   assert.equal(aff.gearPct, 29.1); // 4.8 + 4.9 + 4.4 + 5 + 5.1 + 4.9
   assert.equal(r.budget.find((x) => x.key === "power").cap, null);
+});
+
+test("a retune only offers what the game allows: the path's pool, no repeat of lines 2-5", () => {
+  const b = build("bellstrike-splendor-max");
+  // the in-game Retuning Affix Library for these Bracers greys out Max Physical (line 4 has it) and Crit (the line itself)
+  const bracers = { slot: "bracers", tier: 100, lines: [L("power", 45), L("boss", 3.7), L("crit", 9.7), L("maxPhys", 88.7), L("precision", 9.1)] };
+  const lines = bracers.lines.map((l, i) => ({ ...l, index: i }));
+  assert.deepEqual(retuneOptions(bracers, lines, 2, b), ["power", "momentum", "max_bellstrike", "affinity"]);
+  // one path attack per piece; weapons roll Formless; other paths have Agility and Min Physical instead
+  const spear = { slot: "weapon", weapon: "spear", tier: 100, lines: [L("maxPhys", 86), L("maxVoid", 50), L("crit", 9), L("power", 56), L("momentum", 57)] };
+  const sl = spear.lines.map((l, i) => ({ ...l, index: i }));
+  assert.ok(!retuneOptions(spear, sl, 2, b).includes("maxVoid"));
+  assert.deepEqual(retuneOptions(spear, sl, 1, b), ["maxPhys", "affinity"]); // Crit, Power, Momentum are on lines 3-5
+  assert.deepEqual(retuneOptions(bracers, lines, 2, build("bamboocut-kite-max")), ["power", "agility", "minPhys", "max_bamboocut"]);
+
+  const set = splendorSet();
+  set[7] = bracers;
+  const v = gradeSet(set, b).verdicts.find((x) => x.piece.slot === "bracers");
+  assert.ok(!/into Max Physical Attack/.test(v.notes.join(" ")), v.notes.join(" "));
 });

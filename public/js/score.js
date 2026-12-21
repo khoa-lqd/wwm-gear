@@ -348,6 +348,38 @@ export function assignSeats(items, caps) {
   });
 }
 
+// ---------- retuning: what a retune can give ----------
+// From greydust/where-builds-meet (data/retuning.json, src/gearRetuning.ts, src/gear.ts; checked 2026-12-21),
+// matching the in-game Retuning Affix Library: every path has 6 outcomes, the same at every tier
+// (Bellstrike paths: Power, Momentum, Max Physical, Max Bellstrike, Crit, Affinity; the others: Power, Agility,
+// Min Physical, Max Physical, Max <path>, Crit). Weapons get Max Formless instead of the path attack.
+
+/** The 6 stats a retune can give this piece for this build's path. */
+export function retunePool(piece, build) {
+  const attr = piece.slot === "weapon" ? "maxVoid" : `max_${build.path}`;
+  return build.path === "bellstrike"
+    ? ["power", "momentum", "maxPhys", attr, "crit", "affinity"]
+    : ["power", "agility", "minPhys", "maxPhys", attr, "crit"];
+}
+
+// at most one line of each group among lines 2-5
+const EXCLUSIVE_GROUPS = [
+  (k) => k === "boss" || k === "vsPlayer",
+  (k) => k === "minVoid" || /^min_/.test(k),
+  (k) => k === "maxVoid" || /^max_/.test(k),
+];
+
+/**
+ * Stats line `index` (0-based) of this piece can be retuned into: from the pool, not its own stat, and not repeating
+ * a stat already on another of lines 2-5 (line 1, the initial line, doesn't count), one per exclusive group.
+ */
+export function retuneOptions(piece, lines, index, build) {
+  const source = lines.find((l) => l.index === index);
+  const others = lines.filter((l) => l.index > 0 && l.index !== index && l.key).map((l) => l.key);
+  return retunePool(piece, build).filter((k) => k !== source?.key && !others.includes(k)
+    && !EXCLUSIVE_GROUPS.some((inGroup) => inGroup(k) && others.some(inGroup)));
+}
+
 /** Can this line of this piece still be retuned? (not relayed, not line 1, and the piece's one retune is free or on it) */
 function canRetune(piece, line, lines) {
   if (piece.relayed || line.index === 0) return false;
@@ -515,16 +547,22 @@ export function gradeSet(pieces, build) {
     const retunable = wrong.filter((l) => canRetune(u.piece, l, u.lines));
     const actions = [];
     const without = (ls) => units.map((x, i) => (i === ui ? { ...x, lines: x.lines.filter((l) => !ls.includes(l)) } : x));
-    const lineOf = (gl) => u.lines.find((l) => l.index === gl.index);
 
-    // retune one wrong line into the best seat a retune can give
-    if (retunable.length) {
-      const l = retunable[0];
-      const best = bestAddition(without([lineOf(l)]), ui, build, false);
-      if (best && best.total > base + 1e-6) {
-        actions.push({ kind: "retune", gain: best.total - base,
-          text: `Retune ${statLabel(l.key)} (line ${l.index + 1}) into ${seatLabel(best.seat, u.piece)}.` });
+    // retune: the best (wrong line, allowed outcome) pair, at its max roll, judged by a fresh fit of the whole set
+    let retuned = null;
+    for (const l of retunable) {
+      for (const key of retuneOptions(u.piece, u.lines, l.index, build)) {
+        const trial = units.map((x, i) => (i === ui ? { ...x, lines: x.lines.map((y) =>
+          y.index === l.index ? { ...y, key, value: capOf(key, x.piece.tier), turned: true } : y) } : x));
+        const total = fitSet(trial, build).total;
+        if (total > base + 1e-6 && (!retuned || total > retuned.total + 1e-9)) retuned = { line: l, key, total };
       }
+    }
+    if (retuned) {
+      const options = retuneOptions(u.piece, u.lines, retuned.line.index, build).map((k) => statLabel(k, u.piece));
+      actions.push({ kind: "retune", gain: retuned.total - base,
+        text: `Retune ${statLabel(retuned.line.key)} (line ${retuned.line.index + 1}) into ${statLabel(retuned.key, u.piece)}`
+          + ` (this line can become: ${options.join(", ")}).` });
     }
     // lines not out yet
     const missing = Math.max(0, 5 - u.lines.length);
@@ -544,9 +582,10 @@ export function gradeSet(pieces, build) {
           : `Low roll: ${low.map((l) => `${statLabel(l.key)} ${pct(l.share)}`).join(", ")}.` });
     }
     // wrong lines no retune can fix
-    const stuck = wrong.filter((l) => l !== retunable[0]);
+    const stuck = wrong.filter((l) => l !== retuned?.line);
     if (stuck.length) {
       const why = u.piece.relayed ? "relayed, can't retune"
+        : !retuned && retunable.length ? "no retune option this line can take helps the set"
         : stuck.some((l) => l.index === 0) && !u.lines.find((l) => l.turned) ? "line 1 can't be retuned"
         : u.lines.find((l) => l.turned) ? "retune already used" : "only one retune per piece";
       actions.push({ kind: "stuck", count: stuck.length,
