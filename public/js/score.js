@@ -413,8 +413,10 @@ export function canAddLine(lines, key) {
 /** Can this line of this piece still be retuned? (not relayed, not line 1, and the piece's one retune is free or on it) */
 function canRetune(piece, line, lines) {
   if (piece.relayed || line.index === 0) return false;
+  // only the [Turn] line can be retuned (again) once a piece has one; lines are compared by position,
+  // since the graded copies of a line are different objects
   const turned = lines.find((l) => l.turned);
-  return !turned || turned === line;
+  return !turned || turned.index === line.index;
 }
 
 /**
@@ -595,8 +597,8 @@ export function gradeSet(pieces, build) {
     if (retuned) {
       const options = retuneOptions(u.piece, u.lines, retuned.line.index, build).map((k) => statLabel(k, u.piece));
       actions.push({ kind: "retune", gain: retuned.total - base,
-        text: `Retune ${statLabel(retuned.line.key)} (line ${retuned.line.index + 1}) into ${statLabel(retuned.key, u.piece)}`
-          + ` (this line can become: ${options.join(", ")}).` });
+        text: `${retuned.line.turned ? "Retune again" : "Retune"} ${statLabel(retuned.line.key)} (line ${retuned.line.index + 1})`
+          + ` into ${statLabel(retuned.key, u.piece)} if you have retunes left (this line can become: ${options.join(", ")}).` });
     }
     // lines not out yet
     const missing = Math.max(0, 5 - u.lines.length);
@@ -641,12 +643,15 @@ export function gradeSet(pieces, build) {
     // wrong lines no retune can fix
     const stuck = wrong.filter((l) => l !== retuned?.line);
     if (stuck.length) {
-      const why = u.piece.relayed ? "relayed, can't retune"
-        : !retuned && retunable.length ? "no retune option this line can take helps the set"
-        : stuck.some((l) => l.index === 0) && !u.lines.find((l) => l.turned) ? "line 1 can't be retuned"
-        : u.lines.find((l) => l.turned) ? "retune already used" : "only one retune per piece";
+      // why a retune can't reach it: game rules only (whether retunes are left is up to the player)
+      const turnedLine = u.lines.find((l) => l.turned);
+      const why = u.piece.relayed ? "relayed gear can't be retuned"
+        : !retuned && retunable.length ? "none of the stats a retune can give here helps the set"
+        : stuck.some((l) => l.index === 0) ? "line 1 can't be retuned"
+        : turnedLine ? `only the [Turn] line (line ${turnedLine.index + 1}) can be retuned`
+        : "a piece has only one [Turn] line, used by the retune above";
       actions.push({ kind: "stuck", count: stuck.length,
-        text: `${stuck.length > 1 ? "Wrong lines" : "Wrong line"}: ${stuck.map((l) => `${statLabel(l.key)} (${l.reason})`).join("; ")}. Can't fix it: ${why}.` });
+        text: `${stuck.length > 1 ? "Wrong lines" : "Wrong line"}: ${stuck.map((l) => `${statLabel(l.key)} (${l.reason})`).join("; ")}. A retune can't fix it: ${why}.` });
     }
     // relay: same lines, every one modulated to 94% of the set's top tier (greydust's relay preview).
     // A relayed piece can't be tuned or retuned any more, so retune first when that helps.

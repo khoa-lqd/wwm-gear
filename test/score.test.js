@@ -333,3 +333,16 @@ test("relay: modulating every line to 94% helps an old-tier piece, not one that 
   set3[5] = { ...set3[5], relayed: true };
   assert.ok(!gradeSet(set3, b).verdicts.find((x) => x.piece.slot === "chest").notes.some((n) => /relay/i.test(n)));
 });
+
+test("the [Turn] line itself can be retuned again", () => {
+  const b = build("bellstrike-splendor-max");
+  const set = splendorSet();
+  // Spear whose [Turn] line 4 rolled Critical Rate (this build avoids it)
+  set[0] = { slot: "weapon", weapon: "spear", tier: 100,
+    lines: [L("maxPhys", 86.1), L("maxVoid", 50.1), L("affinity", 4.8), L("crit", 10.4, true), L("power", 56.2)] };
+  const v = gradeSet(set, b).verdicts.find((x) => x.piece.weapon === "spear");
+  const notes = v.notes.join(" | ");
+  assert.equal(v.tag, "tune", notes);
+  assert.match(notes, /Retune again Critical Rate \(line 4\) into Max Physical Attack if you have retunes left \(this line can become: Momentum, Max Physical Attack\)/);
+  assert.doesNotMatch(notes, /retune already used/);
+});
