@@ -269,3 +269,11 @@ test("Boost Vs. Player Units is read as the PvP line, not the boss line, and has
   assert.equal(line.verdict, "wasted");
   assert.match(line.reason, /PvP/);
 });
+
+test("capped rate stats report their panel cap and the % the gear gives", () => {
+  const r = gradeSet(splendorSet(), build("bellstrike-splendor-max"));
+  const aff = r.budget.find((x) => x.key === "affinity");
+  assert.equal(aff.cap, 40);
+  assert.equal(aff.gearPct, 29.1); // 4.8 + 4.9 + 4.4 + 5 + 5.1 + 4.9
+  assert.equal(r.budget.find((x) => x.key === "power").cap, null);
+});

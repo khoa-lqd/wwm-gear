@@ -1,5 +1,5 @@
 import { BUILDS } from "./data/builds.js";
-import { STATS, WEAPONS, TIERS, DEFAULT_TIER, ATTUNE_KEYS, capOf, typicalRoll, pathLabel, RELAY_SHARE } from "./data/stats.js";
+import { STATS, WEAPONS, TIERS, DEFAULT_TIER, ATTUNE_KEYS, capOf, typicalRoll, pathLabel, RELAY_SHARE, PANEL_CAPS } from "./data/stats.js";
 import { gradeSet, statLabel, VERDICTS } from "./score.js";
 import { toPiece, lineText } from "./parse.js";
 
@@ -221,6 +221,14 @@ function innerWays(text) {
     .replace(/, \+, /g, " + ");
 }
 
+/** Panel caps of the rate stats this build stacks, e.g. "Affinity Rate 40% (above it is wasted)". */
+function capsText(b) {
+  const keys = Object.keys(PANEL_CAPS).filter((k) => b.budget[k]);
+  return keys.length
+    ? `${keys.map((k) => `${STATS[k].label} ${PANEL_CAPS[k]}%`).join(", ")} on the character panel, all sources added up; anything above is wasted.`
+    : "";
+}
+
 function renderBuildInfo() {
   const b = build();
   const box = $("#buildInfo");
@@ -234,6 +242,7 @@ function renderBuildInfo() {
         b.priority && ["Attribute priority", b.priority],
         b.avoidText && ["Avoid", b.avoidText],
         b.armorRule && ["Armor rule", b.armorRule],
+        capsText(b) && ["Panel caps", capsText(b)],
       ].filter(Boolean).flatMap(([k, v]) => [el("dt", { text: k }), el("dd", { text: v })]),
     ),
   );
@@ -437,6 +446,7 @@ function renderSlots(result) {
       const cap = line.key ? capOf(line.key, piece.tier) : null;
       const title = [line.turned ? "[Turn] retuned line" : "", i === 0 ? "Line 1 (initial, can't be retuned)" : "",
         cap ? `Tier ${piece.tier}: typical ${typical}, max ${cap}${STATS[line.key]?.pct ? "%" : ""}` : "",
+        PANEL_CAPS[line.key] ? `Panel cap ${PANEL_CAPS[line.key]}% (all sources)` : "",
         gl && line.key ? `${MARK_TITLE[gl.verdict]}${gl.share != null ? ` (${Math.round(gl.share * 100)}% of max)` : ""}${gl.reason ? `: ${gl.reason}` : ""}` : ""]
         .filter(Boolean).join(" · ");
       const mark = el("span", {
@@ -568,7 +578,9 @@ function renderResult(result) {
   for (const r of [...result.budget].sort((a, b) => order[a.status] - order[b.status] || Math.abs(b.diff) - Math.abs(a.diff))) {
     const status = r.status === "missing" ? `missing ${Math.round(-r.diff)}` : r.status === "over" ? `over by ${Math.round(r.diff)}` : "on target";
     tb.append(el("tr", {},
-      el("td", { text: r.label }),
+      el("td", {}, r.label, r.cap ? el("small", { class: "cap-note",
+        title: "Cap on your character panel: every source added up (gear, inner ways, sets, base). Anything above it is wasted.",
+        text: `gear ${r.gearPct}% · panel cap ${r.cap}%` }) : null),
       el("td", { text: `${r.want}` }),
       el("td", { text: `${Math.round(r.got)}` }),
       el("td", {}, el("span", { class: `pill ${r.status}`, text: status }))));

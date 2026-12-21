@@ -4,7 +4,7 @@
 //   slot: weapon | disc | pendant | helmet | chest | greaves | bracers; weapon: a WEAPONS key when slot = weapon.
 // A build comes from data/builds.js.
 
-import { STATS, capOf, typicalRoll, RELAY_SHARE, WEAPONS, norm } from "./data/stats.js";
+import { STATS, capOf, typicalRoll, RELAY_SHARE, WEAPONS, norm, PANEL_CAPS } from "./data/stats.js";
 
 export const ALT_WEIGHT = 0.85; // a fallback line ("or …" in the guide) is worth 85% of a preferred one
 // lines with no PvE damage: defensive stats, and the PvP line (Boost Vs. Player Units)
@@ -590,9 +590,11 @@ export function gradeSet(pieces, build) {
 
   // line counts per stat against the plan (the stats table): raw counts, so a surplus shows as "over"
   const have = {};
+  const gearPct = {}; // capped rate stats: their total % from gear lines
   for (const g of graded) {
     for (const l of g.piece.lines) {
       if (!l.key) continue;
+      if (PANEL_CAPS[l.key] && Number.isFinite(l.value)) gearPct[l.key] = (gearPct[l.key] ?? 0) + l.value;
       const bucket = budgetBucket(l.key, build);
       if (bucket) have[bucket[0]] = (have[bucket[0]] ?? 0) + bucket[1];
       else if (build.budget.flex && !DEFENSIVE.has(l.key) && !isAvoided(l.key, build)) have.flex = (have.flex ?? 0) + 1;
@@ -605,7 +607,8 @@ export function gradeSet(pieces, build) {
     const got = have[key] ?? 0;
     const diff = got - want;
     const status = diff <= -0.5 ? "missing" : diff >= 0.5 ? "over" : "ok";
-    return { key, label: BUDGET_LABEL[key] ?? statLabel(key), want, got, diff, status };
+    return { key, label: BUDGET_LABEL[key] ?? statLabel(key), want, got, diff, status,
+      cap: PANEL_CAPS[key] ?? null, gearPct: PANEL_CAPS[key] ? Math.round((gearPct[key] ?? 0) * 10) / 10 : null };
   });
 
   return {

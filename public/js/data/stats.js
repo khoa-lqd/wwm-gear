@@ -112,6 +112,11 @@ export function typicalRoll(key, tier) {
   return Math.round(cap * (1 + MIN_SHARE) / 2 * 10 + 1e-9) / 10; // 1e-9: 67.95 rounds up, not down
 }
 
+// Caps on the character panel (all sources added up, not one line), in percent: anything above is wasted.
+// From the damage model of greydust/where-builds-meet (src/calculations/effectiveStats.ts, checked 2026-12-21):
+// effective Precision is clamped to 100%, Critical Rate to 80%, Affinity Rate to 40%.
+export const PANEL_CAPS = { precision: 100, crit: 80, affinity: 40 };
+
 export function pathLabel(p) {
   return PATH_LABEL[p];
 }

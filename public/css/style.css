@@ -236,3 +236,6 @@ button.primary { background: var(--accent); color: #1b1608; border-color: var(--
 /* a line the screenshot reader couldn't name */
 .row.unknown-line select { border-color: var(--low); box-shadow: 0 0 0 1px var(--low) inset; }
 .note.unread { color: var(--low); font-size: 0.8rem; margin-top: -4px; }
+
+/* panel cap under a rate stat in the stats table */
+.cap-note { display: block; color: var(--muted); font-size: 0.78rem; }

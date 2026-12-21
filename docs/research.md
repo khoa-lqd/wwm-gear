@@ -70,6 +70,13 @@ Where Gears Meet because it states one line plan per build.
 | Silkbind Wings Max | Willowbend Fan + Museflow Waist Drum | Cloudshear | 12 Max, 9 Power, 8 Crit, 3 Precision, 3 Agility | Museflow Waist Drum - Special Skill DMG Boost |
 | Silkbind Deluge (healer) | Panacea Fan + Soulshade Umbrella | Ivorybloom | 12 Max, 1 Art of Fan, ~80% Crit, rest Power/Agility/Momentum | Panacea Fan Special Skill Healing Boost |
 
+### Panel caps
+
+Rate stats are capped on the character panel (every source added up: gear, inner ways, set bonuses, base stats),
+per the damage model of greydust/where-builds-meet (`src/calculations/effectiveStats.ts`, checked 2026-12-21):
+**Precision 100%**, **Critical Rate 80%**, **Affinity Rate 40%**. The site only sees the gear lines, so it shows
+the cap and the % the gear gives (stats table, build box, line tooltips); it can't tell whether your panel is over it.
+
 ## 4. How the site rates gear
 
 1. **Whole-set fit**: the build's 40-line plan (how many lines of each stat) is filled by the lines of all 8 pieces
